@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "dataset": "kumuji/roadanomaly21_roadobstacle21",
+  "temperature": 0.88,
+  "image_size": [
+    512,
+    1024
+  ],
+  "splits": {
+    "RoadAnomaly21": {
+      "frames": 10,
+      "msp": {
+        "auroc": 0.76868,
+        "ap": 0.375758,
+        "fpr95": 0.649525,
+        "pixels_evaluated": 2000000
+      },
+      "max_logit": {
+        "auroc": 0.581575,
+        "ap": 0.269799,
+        "fpr95": 0.932752,
+        "pixels_evaluated": 2000000
+      },
+      "energy": {
+        "auroc": 0.51793,
+        "ap": 0.183938,
+        "fpr95": 0.943475,
+        "pixels_evaluated": 2000000
+      },
+      "sml": {
+        "auroc": 0.692475,
+        "ap": 0.331273,
+        "fpr95": 0.891398,
+        "pixels_evaluated": 2000000
+      }
+    },
+    "RoadObstacle21": {
+      "frames": 30,
+      "msp": {
+        "auroc": 0.984875,
+        "ap": 0.462172,
+        "fpr95": 0.05495,
+        "pixels_evaluated": 2000000
+      },
+      "max_logit": {
+        "auroc": 0.594085,
+        "ap": 0.165373,
+        "fpr95": 0.999812,
+        "pixels_evaluated": 2000000
+      },
+      "energy": {
+        "auroc": 0.427784,
+        "ap": 0.066503,
+        "fpr95": 0.999835,
+        "pixels_evaluated": 2000000
+      },
+      "sml": {
+        "auroc": 0.735243,
+        "ap": 0.21784,
+        "fpr95": 0.97865,
+        "pixels_evaluated": 2000000
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "selected_alpha": 0.35,
+  "val_miou": 0.732698,
+  "arch": "mobilenetv4_medium_in12k"
+}

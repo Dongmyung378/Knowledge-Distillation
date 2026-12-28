@@ -1,115 +1,71 @@
-# 자율주행 도로 세그멘테이션 지식 증류 · `seg_kd`
+# 자율주행 세그멘테이션 지식 증류 (Driving Semantic Segmentation KD)
 
-[English](./README.md) · [설계 판단 및 과정](./docs/methodology-and-decisions.ko.md) · [아키텍처](./docs/architecture.ko.md) · [실험 결과](./docs/results.ko.md) · [원샷 검증 가이드](./docs/reproduction.ko.md) · [검증 요약 JSON](./reports/final-summary.json)
+[English](README.md) | [실험 결과](docs/results.ko.md) | [아키텍처](docs/architecture.ko.md) | [설계와 의사결정](docs/methodology-and-decisions.ko.md) | [재현 가이드](docs/reproduction.ko.md)
 
-84.6M 파라미터의 Vision Transformer 교사(`SegFormer-B5`, `323.14 MiB`, CPU `0.61 FPS`)를 7.5M 경량 Edge CNN 학생(`MobileNetV4-Medium + FPN`, **ONNX INT8 `7.90 MiB`**, CPU **`40.49 FPS`**, NVIDIA L4 BF16 **`57.20 FPS`**)으로 압축하는 **이종 아키텍처 지식 증류(Cross-Architecture Knowledge Distillation)** 연구·배포 파이프라인입니다.
+![자율주행 세그멘테이션 지식 증류 요약 카드](assets/figures/kd-thumbnail.svg)
 
-모든 분할(`train 2,529 / validation 446 / locked_eval 500`), 손실 소거, INT8 배포 게이트, 사후 온도 보정(`Temperature Scaling`)은 `validation` 전용으로 고정하고, `locked_eval`과 **KITTI Semantics Zero-Shot**(`200장`)은 SHA-256 해시 동결(`evaluation-freeze`) 후 단 한 번 평가했습니다. 특히 **깨끗한 교사 → 열화 입력 학생(Clean Teacher → Corrupted Student)** 비대칭 강건성 증류(`v4-final`)를 통해 **`7.90 MiB` INT8 학생이 가우시안 센서 노이즈(`σ=18`) 환경에서 `59.59% mIoU`를 기록해 11.2배 큰 `84.6M` 교사(`59.19%`)를 추월**했습니다.
+Cityscapes 19클래스(`512x1024`) 도심 주행 장면을 대상으로 한 이종 아키텍처 지식 증류 프로젝트입니다. 3-교사 앙상블(`EoMT-L` + `OneFormer-Swin-L` + `SegFormer-B5`)의 지식을 SE, LayerNorm, HardSwish가 전혀 없는 정적 양자화 친화형 `MobileNetV4-Medium + SPPM` 경량 CNN(`7.94M` 파라미터, `8.31 MiB` ONNX INT8)으로 증류했습니다.
 
-![자율주행 세그멘테이션 지식 증류 요약](./assets/figures/kd-thumbnail.svg)
+## 핵심 결과
 
----
+모든 대표 수치는 SHA-256으로 사전 동결된 Cityscapes `locked_eval`(`500`장, `512x1024`) 1회 평가와 공개 외부 벤치마크 결과입니다.
 
-## 실험 과정과 단계별 선택 이유
+| 항목 | Flagship FP32 (`WiSE-FT`) | Direct Mixed-PTQ INT8 | 비고 |
+| --- | ---: | ---: | --- |
+| Cityscapes `locked_eval` mIoU (`512x1024`) | **73.70%** | **73.06%** (`-0.65%p`) | `71.22%` 베이스라인 대비 `+2.48%p` (`p < 0.0001`) |
+| 안전 핵심 6클래스 mIoU | **65.79%** | **65.42%** (`-0.37%p`) | v4 84.6M SegFormer-B5 교사(`65.57%`) 추월 |
+| 모델 용량 및 CPU 4T p50 (`512x1024`) | `30.22 MiB` | **`8.31 MiB` / `40.8 ms`** | CPU `24.5 FPS`, 교사 대비 `38.9배` 축소 |
+| v4 동일 해상도 비교 (`384x768`) | **71.11%** (`+2.60%p`) | `68.56%` (`22.3 ms`, `44.9 FPS`) | 4-백본 중 Gate D 단독 통과 (`1.71배` 가속) |
+| KITTI Semantics 제로샷 (`200`장) | **57.63%** (안전 `45.31%`) | | v4 대비 mIoU `+6.31%p`, 안전 `+12.22%p` |
+| Cityscapes-C 15x5 (`100`장) | **미학습 11종 `50.16%`** / 전체 `48.55%` | | 안개 `71.16%`, 대비 `71.26%`, 서리 `66.22%` |
+| SMIYC OOD 이상 탐지 (MSP, `T=0.88`) | **AUROC 98.49%** (`RoadObstacle21`) | | `FPR@95 = 5.50%`, `RoadAnomaly21 = 76.87%` |
+| 검증 전용 온도 보정 (`T*=0.88`) | **ECE `0.0130 -> 0.0028`** (`-78.5%`) | 보정 전 `0.0136` | mIoU 손실 `0.00%p`, `AURC = 0.0044` |
 
-단순히 한 모델을 학습해 수치를 보고하는 대신, **가설 수립 → 정량 진단 → 실패 원인 규명 → 구조적 개선**의 6단계 의사결정 과정으로 파이프라인을 완성했습니다(전체 상세 분석: [`docs/methodology-and-decisions.ko.md`](./docs/methodology-and-decisions.ko.md)).
+## 주요 그래프
 
-| 단계 | 핵심 질문 | 정량 진단 결과 | 설계 선택 및 기각 사유 |
-| :--- | :--- | :--- | :--- |
-| **1. 해상도·프로토콜** | CPU 40 FPS 엣지 예산에서 작은 안전 객체를 식별할 해상도는? | `Chris1/cityscapes` 원본 → `384×768` (`train 2,529 / val 446 / locked 500`) + KITTI 200장 Zero-Shot | **`384×768` 채택** (`128×256` 소형 객체 손실·`1024×2048` 비실시간 기각) |
-| **2. 증류 손실 소거** | 픽셀 KL vs 공간 CWD vs 4단계 특징 정렬 중 무엇이 이종 ViT→CNN 압축에 유효한가? | `pixel_kl` **`-2.41%p` 역효과** (Safety `-5.71%p`) vs **`cwd` `63.07%` (`+1.42%p`, KITTI Safety `+7.12%p`)** | **`pixel_kl` 기각**, 채널별 공간 분포를 정렬하는 **`CWD` 채택** |
-| **3. 3시드 쌍체 검증** | 단일 시드 우연이 아니며 안전 핵심 6종이 일관되게 오르는가? | 공유 초기화 3시드(`378/379/380`): **3/3 전승** (`+0.61%p`, Safety **`+1.88%p`**, **6/6 전원 상승**, SD `2.7~3.1×` 축소) | 안전 클래스 강화 및 분산 안정화 효과 입증 |
-| **4. 3-Tier Pareto · INT8 게이트** | 어떤 백본이 정적 QDQ INT8에서 붕괴 없이 실제 CPU 가속을 달성하는가? | `V3-Large` INT8 **`-6.46%p`·`0.72×` 붕괴(자동 차단)**, `V4-Small` `1.04×` 미달(기각), **`V4-Medium` 4/4 통과 (`67.95%`, `40.49 FPS`)** | SE+HardSwish 비융합 구조 기각 → 순수 `Conv-BN-ReLU` UIB **`MobileNetV4-Medium INT8` 채택** |
-| **5. 비대칭 강건성 KD (`v4`)** | `v3 Clean INT8`의 센서 노이즈 붕괴(`13.75%`)를 어떻게 해결할 것인가? | Clean 교사 → Corrupted 학생(5ep 램프) + BF16 QAT-KD → 노이즈 **`59.59%` (`+45.84%p` 회복, 교사 `59.19%` 추월)**, 안개 `66.33%` | 주간 최고 정확도(`v3`) vs 악천후 방어(`v4`) **2-프로파일 배포 확정** |
-| **6. 사후 온도 보정 (`ECE`)** | CWD의 확률 과신(`ECE 0.025~0.031`)을 정확도·지연 손실 없이 교정할 수 있는가? | Validation NLL 최적화 시 모든 CWD 모델이 `T* = 1.70~1.72` 수렴 → **ECE `-69.5~78.5%`**, mIoU 변화 `0.00%p`, 지연 `0 ms` | 단일 스칼라 `T*` 온도 보정 표준 후처리 채택 |
+| 4-백본 정적 INT8 파레토 선정 (Gate D) | 성능 추이와 도메인 일반화 |
+| :---: | :---: |
+| ![4-백본 파레토](assets/figures/kd-v5-pareto-frontier.png) | ![성능 추이와 일반화](assets/figures/kd-v5-progression-and-dg.png) |
 
----
+| SMIYC OOD 탐지와 확률 보정 | 19클래스 Locked Eval (FP32 vs Direct INT8) |
+| :---: | :---: |
+| ![OOD와 보정](assets/figures/kd-v5-ood-and-calibration.png) | ![19클래스 IoU](assets/figures/kd-v5-per-class.png) |
 
-## 핵심 검증 결과
+## 실제로 효과가 있었던 선택과 버린 선택
 
-### 1. Cityscapes 384×768 `locked_eval` (500장) · KITTI Zero-Shot (200장) · 배포 게이트
+- **확률 공간 3-교사 앙상블**: 오프라인 `EoMT-L + OneFormer-Swin-L` stride-4 캐시(`90.34%` val mIoU, 안전 `84.83%`)와 온라인 `SegFormer-B5`(`87.58%`)를 확률 공간에서 결합해 16 GB 호스트 RAM 한계 안에서 높은 교사 상한을 확보했습니다.
+- **Presence-Masked 로짓 표준화 CWD + MGD + Lovasz**: 이미지에 없는 희소 클래스의 노이즈를 마스킹하고 OHEM CE, stride-4 Lovasz-Softmax, 경계 손실, MGD를 조합해 베이스라인 대비 `+2.48%p` (`95% CI [+1.77, +3.31]`, `p < 0.0001`) 상승을 확인했습니다.
+- **4-백본 Gate D 실측 검증**: `HGNetV2-B2`는 `512x1024` FP32 검증 정확도(`74.46%`)는 높았지만, 정적 INT8에서 `-2.95%p` 하락하고 CPU 지연이 `49.7 ms`(`2.23배` 느림)로 차단되었습니다. `MobileNetV4-Medium`만 정확도 손실(`-0.76%p`)과 CPU 가속(`1.71배`, `22.3 ms`) 기준을 모두 통과했습니다.
+- **Direct Mixed-Precision PTQ가 사후 QAT를 압도**: `WiSE-FT`로 병합한 체크포인트에 사후 QAT를 추가 학습하자 병합 분지가 흔들리며 `69.69%`(`-4.02%p`)로 하락했습니다. 반면 `WiSE-FT` 가중치에 직접 혼합 정밀도 정적 PTQ(stem과 최종 head만 FP32 유지, 64장 clean/악천후 혼합 보정)를 적용하자 **`73.06%` mIoU**(`-0.65%p`), **안전 `65.42%`**(`-0.37%p`)를 지켰습니다.
 
-| 모델 | 포맷 | 파라미터 / 크기 | Locked mIoU | Safety-6 mIoU | KITTI Zero-Shot (Safety) | CPU p50 (4T) | INT8 게이트 |
-|---|---|---:|---:|---:|---:|---:|:---:|
-| **Teacher `SegFormer-B5`** | PyTorch BF16 | 84.6M / 323.14 MiB | **74.83%** | **65.57%** | 67.94% (54.62%) | 1631.33 ms (0.61 FPS) | 기준 교사 |
-| `MobileNetV4-Medium` Baseline (무교사) | PyTorch FP32 | 7.54M / 29.19 MiB | 67.15% | 55.88% | 49.09% (25.63%) | — | 기준 학생 |
-| `MobileNetV4-Small` CWD+Feat | ONNX FP32 | 1.50M / 5.72 MiB | 61.95% | 51.80% | 45.97% (26.08%) | 16.77 ms (59.63 FPS) | — |
-| `MobileNetV4-Small` CWD+Feat | ONNX INT8 | 1.50M / 1.76 MiB | 61.43% | 51.42% | 46.44% (26.71%) | 15.85 ms (63.10 FPS) | 미통과 (1.04× < 1.20×) |
-| `MobileNetV3-Large` CWD+Feat | ONNX FP32 | 3.30M / 12.59 MiB | 64.84% | 55.29% | — | 24.24 ms (41.25 FPS) | — |
-| `MobileNetV3-Large` CWD+Feat | ONNX INT8 | 3.30M / 3.68 MiB | 59.32% | 49.99% | — | 33.18 ms (30.14 FPS) | **차단 (-6.46%p, 0.72×)** |
-| **`MobileNetV4-Medium` Clean KD (`v3-max`)** | ONNX FP32 | 7.54M / 28.71 MiB | **68.51%** | **58.23%** | — | 38.11 ms (26.24 FPS) | — |
-| **`MobileNetV4-Medium` Clean KD (`v3-max`)** | **ONNX INT8** | **7.54M / 7.90 MiB** | **67.95%** | **57.94%** | **51.32% (33.09%)** | **24.70 ms (40.49 FPS)** | **통과 (4/4 ALL PASS)** |
-| **`MobileNetV4-Medium` Robust KD (`v4-final`)** | ONNX FP32 | 7.54M / 28.71 MiB | 67.35% | 58.14% | 50.04% (31.96%) | 40.28 ms (24.83 FPS) | — |
-| **`MobileNetV4-Medium` Robust KD (`v4-final`)** | **ONNX INT8** | **7.54M / 7.90 MiB** | **66.96%** | **57.32%** | 48.10% (30.49%) | **26.02 ms (38.44 FPS)** | **통과 (4/4 ALL PASS)** |
+## 빠른 검증
 
-- **주간 최고 성능(`v3-max` Clean INT8)**: 교사 대비 **11.2× 적은 파라미터 · 40.9× 작은 파일(`7.90 MiB`) · 66.0× 빠른 CPU 추론**(`40.49 FPS`)으로 교사 mIoU의 **90.8%**(`67.95% / 74.83%`)를 보존했습니다. 동일 아키텍처 무교사 FP32 베이스라인(`67.15%`, `28.71 MiB`)을 **`1/3.6` 크기 INT8 모델로 `+0.80%p` mIoU, `+2.06%p` Safety-6 mIoU, KITTI Zero-Shot `+2.23%p` (Safety `+7.46%p`) 앞섭니다.**
-
-![Accuracy-Latency Pareto Frontier](./assets/figures/kd-pareto-frontier.png)
-
-### 2. 비대칭 강건성 증류(`v4-final`) 악천후·센서 열화 스트레스 테스트 (200프레임)
-
-| 모델 | Clean | 야간 저조도 | 블러 (r=2.0) | 안개 저대비 | 가우시안 노이즈 (σ=18) | 노이즈 Safety-6 |
-|---|---:|---:|---:|---:|---:|---:|
-| Teacher `SegFormer-B5` (84.6M, 323 MiB) | 73.41% | 73.04% | 65.40% | 72.30% | 59.19% | 47.51% |
-| `MobileNetV4-Medium` Baseline (7.5M, FP32) | 65.25% | 63.44% | 55.80% | 56.89% | 23.46% | 18.45% |
-| `MobileNetV4-Medium` Clean INT8 (`v3-max`) | 67.40% | 64.14% | 58.45% | 59.76% | 13.75% | 10.10% |
-| **`MobileNetV4-Medium` Robust FP32 (`v4-final`)** | 67.19% | **66.07%** | **60.56%** | **66.98%** | **60.61%** *(교사 +1.42%p)* | **48.00%** |
-| **`MobileNetV4-Medium` Robust INT8 (`v4-final`)** | 66.89% | 64.71% | 59.37% | **66.33%** | **59.59%** *(교사 +0.40%p)* | **46.99%** |
-
-- 깨끗한 입력만으로 증류한 `v3-max INT8`은 센서 노이즈에서 `13.75%`로 붕괴했지만, **교사에게는 깨끗한 원본 이미지를, 학생에게만 열화 이미지를 입력하는 비대칭 증류**(`v4-final`)로 노이즈 성능을 **`+45.84%p` 회복**(`13.75% → 59.59%`)하고 안개 저대비 성능을 **`+9.44%p` 향상**(`56.89% → 66.33%`)했습니다. Clean 구간 트레이드오프는 `0.50~0.99%p`에 불과합니다.
-
-![Asymmetric Robustness KD Stress Test](./assets/figures/kd-robustness-breakthrough.png)
-
-![센서 노이즈 도로 장면 비교](./assets/figures/kd-road-overlays-noise.png)
-
-### 3. 3시드 쌍체 재현성 · 384×768 증류 기법 소거 · 사후 온도 보정(ECE)
-
-- **3시드 쌍체 비교(`MobileNetV4-Small 1.50M`, seeds `378, 379, 380`)**: 동일 초기 가중치에서 `baseline` `61.42% ± 0.21%` → `cwd_feat` `62.03% ± 0.08%` (**`+0.61%p`, 3/3 승, 시드 분산 2.7× 축소**), Safety-6 mIoU `49.52% ± 0.90%` → `51.40% ± 0.29%` (**`+1.88%p`, 3/3 승, 분산 3.1× 축소**). 3시드 평균 기준 **6개 안전 핵심 클래스 6/6 전원 상승**(`traffic_light +2.75%p`, `bicycle +2.44%p`, `traffic_sign +2.11%p`, `person +1.59%p`, `rider +1.51%p`, `motorcycle +0.89%p`).
-- **384×768 4종 증류 소거(`seed=378`, `1.50M`)**: 순진한 픽셀 KL(`pixel_kl`)은 `59.25%`(**`-2.41%p` 역효과**, Safety `-5.71%p`)로 무너진 반면, 채널별 공간 분포를 정렬하는 **CWD**(`cwd`)는 **`63.07%`**(`+1.42%p`, Safety `51.92%`, KITTI `47.38%` / Safety `+7.12%p`)를 달성했습니다.
-- **Validation-Only 온도 보정(ECE)**: CWD 증류 모델 전체가 일관되게 `T* = 1.70~1.72` 범위로 수렴하며, mIoU `0.00%p` 변화·추론 지연 `0 ms`로 `locked_eval` ECE를 **69.5~78.5% 감소**시켰습니다(`v4 Robust INT8`: `0.0260 → 0.0067`, `-74.2%`; `v3 Clean INT8`: `0.0254 → 0.0073`, `-71.4%`).
-
-![3-Seed Reproducibility and Per-Class IoU Gain](./assets/figures/kd-3seed-per-class.png)
-
----
-
-## 원샷 검증 및 재현
-
-의미 없는 합성 데이터 데모 대신, **실제 배포 ONNX INT8/FP32 모델([GitHub Release `v4.0-models`](https://github.com/Dongmyung378/Knowledge-Distillation/releases/tag/v4.0-models))과 동결 리포트를 원샷으로 검증**하거나 L4 GPU에서 전체 실험을 재현할 수 있습니다.
-
-1. **원샷 자립형 노트북 (추천)**: [`notebooks/colab_enterprise_l4_one_shot.ipynb`](./notebooks/colab_enterprise_l4_one_shot.ipynb)를 Colab / Jupyter에 올리고 **모두 실행**(Run All)
-   - `RUN_MODE = "verify_saved"` *(기본, CPU/GPU 1~3분)*: 내장 `seg_kd` 번들 SHA-256 검증 → 단위 테스트 12/12 → 배포 ONNX 모델 4종 자동 다운로드 & 동결 해시 100% 일치 확인 → CPU 4스레드 실시간 속도 실측 → *(옵션)* Cityscapes `locked_eval`·KITTI 라이브 재평가
-   - `RUN_MODE = "reproduce_full"` *(NVIDIA L4 24GB)*: `Chris1/cityscapes` (`384×768`) + KITTI 자동 다운로드 및 `v3-max` + `v4-final` 전체 재학습·재현
-2. **로컬 터미널 원샷 검증**:
+데이터셋 다운로드나 재학습 없이 공개된 `v5.0-models` ONNX 모델의 SHA-256 해시와 CPU 추론 속도를 바로 검증할 수 있습니다.
 
 ```bash
-pip install -e ".[export]"
+pip install -r requirements-l4.txt
+python scripts/verify_release_models.py --release v5
 python -m unittest discover -s tests -v
-python scripts/verify_release_models.py --threads 4 --runs 20
 ```
 
-자세한 단계별 절차는 [`docs/reproduction.ko.md`](./docs/reproduction.ko.md)를 참고하십시오.
-
----
+공개 릴리즈 파일 ([`v5.0-models`](https://github.com/Dongmyung378/Knowledge-Distillation/releases/tag/v5.0-models)):
+- `v5-mobilenetv4-medium-wiseft-int8.onnx` (`8.31 MiB`, `locked_eval 73.06%`, `512x1024` CPU 4T `40.8 ms`)
+- `v5-mobilenetv4-medium-wiseft-webgpu-fp16.onnx` (`15.17 MiB`, 브라우저 WebGPU용 FP16)
+- `v5-mobilenetv4-medium-wiseft-fp32.onnx` (`30.22 MiB`, `locked_eval 73.70%`)
+- `v5-hgnetv2-b2-int8.onnx` (`7.45 MiB`, 파레토 비교 참조 모델)
 
 ## 저장소 구성
 
-| 경로 | 설명 |
-|---|---|
-| [`seg_kd/`](./seg_kd/) | 핵심 PyTorch·ONNX 패키지 (`taxonomy`, `data`, `models`, `losses`, `training`, `export`, `evaluation`, `benchmark`, `visualize`, `cli`) |
-| [`notebooks/colab_enterprise_l4_one_shot.ipynb`](./notebooks/colab_enterprise_l4_one_shot.ipynb) | 소스·동결 리포트 내장 원샷 검증(`verify_saved`) 및 L4 전체 재현(`reproduce_full`) 노트북 |
-| [`scripts/verify_release_models.py`](./scripts/verify_release_models.py) | GitHub Release `v4.0-models` ONNX 모델 SHA-256 동결 검증 및 CPU 속도 실측 스크립트 |
-| [`scripts/run_l4_study.py`](./scripts/run_l4_study.py) | 재개 가능한 단계별 학습 오케스트레이터 (`teacher → ablation → pareto → export → freeze → eval → plots`) |
-| [`configs/l4-plan.json`](./configs/l4-plan.json) | `SegFormer-B5` → `MobileNetV4` 3시드·Pareto·비대칭 강건성 KD·INT8 게이트 고정 실험 계획 |
-| [`reports/final-summary.json`](./reports/final-summary.json) | `v3-max` + `v4-final` 전체 정량 지표·동결 해시·게이트 판정 마스터 JSON |
-| [`docs/`](./docs/methodology-and-decisions.ko.md) | 한/영 설계 판단·아키텍처·전체 결과·원샷 검증 가이드 (`methodology-and-decisions`, `architecture`, `results`, `reproduction`) |
-| [`assets/figures/`](./assets/figures/) | 검증 차트 및 한/영 요약 SVG |
-| [`tests/`](./tests/) | 12개 단위·무결성 테스트 수트 ([GitHub Actions CI](./.github/workflows/tests.yml) 자동 통과) |
+```text
+seg_kd/              핵심 패키지 (모델, 손실, 교사 캐시, 도메인 일반화, QAT, ONNX 내보내기, 평가)
+configs/             L4 실험 설정 파일 (l4-plan-v5.json)
+notebooks/           재현용 L4 노트북 (driving_seg_kd_l4.ipynb)
+scripts/             릴리즈 검증, 그래프 생성, 노트북 빌더, 학습 실행 스크립트
+reports/             동결된 v3, v4, v5 실험 JSON 리포트 (final-summary.json, reports/v5/)
+docs/                한영 기술 문서
+tests/               22개 CPU 단위 및 파이프라인 스모크 테스트
+```
 
----
+## 라이선스
 
-## 적용 범위 및 한계
-
-1. **해상도 범위 (`384×768`)**: 실시간 CPU 40 FPS 엣지 배포를 목표로 `384×768` 해상도에서 학습·평가했습니다. 공식 Cityscapes 고해상도 리더보드(`1024×2048`, 멀티스케일·TTA 포함) 수치와는 평가 조건이 다르므로 직접 1:1 비교하지 않습니다.
-2. **합성 악천후 vs 실주행 악천후**: `v4-final` 강건성 테스트는 `locked_eval` 200프레임에 대한 결정론적 합성 열화(야간·블러·안개·가우시안 노이즈) 기준이며, 실제 우천·야간·폭설 도메인(ACDC, Dark Zurich 등) 일반화는 별도의 실주행 데이터 검증이 필요합니다.
-3. **희소 대형 차량 트레이드오프 및 시드 범위**: 3시드 쌍체 검증은 `1.50M` 주력 모델에서 수행했으며, 6/6 안전 클래스가 모두 개선된 반면 빈도가 낮은 `truck(-7.32%p)`·`bus(-1.71%p)`에서 공간 분포 정규화 트레이드오프가 관측되었습니다. `MobileNetV4-Medium`과 `384×768` 4종 소거는 단일 시드(`seed=378`) 결과입니다.
-4. **2-프로파일 배포 선택**: 맑은 주간 정확도 우선 시 `v3-max Clean INT8`(`67.95%`, `40.49 FPS`), 야간·안개·센서 노이즈 안전성 우선 시 `v4-final Robust INT8`(`66.96%` Clean / `59.59%` Noise, `38.44 FPS`)을 선택합니다.
+코드는 MIT 라이선스를 따릅니다. 사전학습 백본은 각 MIT / Apache-2.0 라이선스를 따르며, Cityscapes 파인튜닝 가중치는 Cityscapes 비상업적 학술 평가 약관이 적용됩니다.

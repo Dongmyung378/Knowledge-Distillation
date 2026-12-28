@@ -1,0 +1,62 @@
+{
+  "release_tag": "v5.0-models",
+  "source_checkpoint_sha256": "f998880d9761215723156f9a5ff29fee31454306689b3322a058613eed20999e",
+  "models": {
+    "v5_wiseft_int8": {
+      "filename": "v5-mobilenetv4-medium-wiseft-int8.onnx",
+      "arch": "mobilenetv4_medium_in12k",
+      "precision": "int8_qdq_mixed_ptq",
+      "image_size": [
+        512,
+        1024
+      ],
+      "bytes": 8710726,
+      "mib": 8.31,
+      "sha256": "5b6da08c48c2448bcb68e1acd772452280576fb21a0207dd6013aedc1bdfc799",
+      "locked_eval_miou_pct": 73.06,
+      "locked_eval_safety_pct": 65.42,
+      "cpu_4t_p50_ms": 40.8
+    },
+    "v5_wiseft_webgpu_fp16": {
+      "filename": "v5-mobilenetv4-medium-wiseft-webgpu-fp16.onnx",
+      "arch": "mobilenetv4_medium_in12k",
+      "precision": "fp16",
+      "image_size": [
+        512,
+        1024
+      ],
+      "bytes": 15906093,
+      "mib": 15.17,
+      "sha256": "53c3e632b11144c3d183f17d0cf79c98cb0832f65ab009b2c5c7a19bfa2401e1",
+      "cloudflare_pages_25mib_safe": true
+    },
+    "v5_wiseft_fp32": {
+      "filename": "v5-mobilenetv4-medium-wiseft-fp32.onnx",
+      "arch": "mobilenetv4_medium_in12k",
+      "precision": "fp32",
+      "image_size": [
+        512,
+        1024
+      ],
+      "bytes": 31684809,
+      "mib": 30.22,
+      "sha256": "a13c772306382942bb6f3115954fe8c88e73aedae391e863dc4ea94fd9c779af",
+      "locked_eval_miou_pct": 73.70,
+      "locked_eval_safety_pct": 65.79
+    },
+    "v5_hgnetv2_b2_int8": {
+      "filename": "v5-hgnetv2-b2-int8.onnx",
+      "arch": "hgnetv2_b2",
+      "precision": "int8_qdq",
+      "image_size": [
+        384,
+        768
+      ],
+      "bytes": 7807308,
+      "mib": 7.45,
+      "sha256": "3f9f863f941bfb2c9a1b9902762f34d3497439a013d4f4187d23b3c7dc191530",
+      "val_384_int8_miou_pct": 69.9,
+      "cpu_4t_p50_ms": 49.72
+    }
+  }
+}

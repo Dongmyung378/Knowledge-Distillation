@@ -1,74 +1,50 @@
-# Complete Experimental Results & Failure Analysis
+# Results
 
-[English README](../README.md) · [한국어](./results.ko.md) · [Architecture](./architecture.md) · [Summary JSON](../reports/final-summary.json)
+[한국어](results.ko.md) | [Back to README](../README.md)
 
-Every metric below is extracted directly from frozen NVIDIA L4 (`22.03 GiB`, CUDA `12.8`, PyTorch `2.11.0+cu128`, BF16) artifacts in [`reports/final-summary.json`](../reports/final-summary.json).
+All v5 figures come from the frozen JSON reports in [`reports/v5/`](../reports/v5/) and [`reports/final-summary.json`](../reports/final-summary.json). Total L4 GPU runtime across all phases was `33.59 hours`.
 
-- **Dataset Splits (`manifest_sha256`: `e93018834b7e1e6b...`)**: Cityscapes 19-class `384×768` (`train 2,529` / `validation 446` / `locked_eval 500`) + KITTI Semantics 200 official images Zero-Shot (zero fine-tuning).
-- **Evaluation Freeze Hashes**: `v3-max` (`6d48a65414aa91c2...`), `v4-final` (`8f235db63d5a427a...`).
+## 1. Main Locked Evaluation (Cityscapes `512x1024`, 500 Images)
 
----
+| Model | Params | Size | mIoU | Safety 6-Class | Pixel Acc | ECE | CPU 4T p50 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline (`MobileNetV4-Medium`, no KD) | `7.94M` | `30.22 MiB` | `71.22%` | | | | |
+| **v5 Flagship FP32 (`WiSE-FT`)** | `7.94M` | `30.22 MiB` | **73.70%** | **65.79%** | `95.27%` | `0.0130` (`0.0028` cal) | |
+| **v5 Direct Mixed-PTQ INT8** | `7.94M` | **`8.31 MiB`** | **73.06%** | **65.42%** | `95.07%` | `0.0136` | **`40.80 ms` (`24.5 FPS`)** |
+| v5 Post-hoc QAT INT8 (negative result) | `7.90M` | `8.35 MiB` | `69.69%` | `61.42%` | `94.71%` | `0.0179` | |
+| v5 Flagship at `384x768` parity | `7.94M` | `30.22 MiB` | `71.11%` | `61.24%` | `94.64%` | `0.0147` | |
+| v4 Flagship Clean INT8 (`384x768`) | `7.54M` | `7.90 MiB` | `67.95%` | `57.94%` | `94.10%` | `0.0254` | `24.70 ms` (`40.5 FPS`) |
+| v4 Teacher `SegFormer-B5` (`384x768`) | `84.61M` | `323.14 MiB` | `74.83%` | `65.57%` | `95.48%` | `0.0158` | `1631.33 ms` (`0.61 FPS`) |
 
-## 1. 3-Seed Paired Reproducibility (`MobileNetV4-Small 1.50M`, Seeds `378, 379, 380`)
+- **Paired Bootstrap 95% CI (500 images, 10,000 resamples, v5 FP32 vs `71.22%` Baseline)**: **`+2.48%p`**, 95% CI **`[+1.77%p, +3.31%p]`**, **`p < 0.0001`**.
+- **3-Seed DG Validation (`378 / 379 / 380`, 65 epochs)**: `mIoU = 71.64% ± 1.12%` (`72.90%`, `70.76%`, `71.25%`), `safety = 64.98% ± 0.75%` (`65.84%`, `64.43%`, `64.68%`).
 
-| Seed | Baseline mIoU | CWD+Feat mIoU | Paired Gain | Baseline Safety-6 | CWD+Feat Safety-6 | Safety Gain |
-|---:|---:|---:|---:|---:|---:|---:|
-| `378` | 61.65% | 62.00% | +0.35%p | 50.25% | 51.50% | +1.25%p |
-| `379` | 61.24% | 62.11% | +0.87%p | 49.79% | 51.07% | +1.28%p |
-| `380` | 61.37% | 61.97% | +0.60%p | 48.51% | 51.63% | +3.12%p |
-| **3-Seed Mean ± SD** | **61.42% ± 0.21%** | **62.03% ± 0.08%** | **+0.61%p ± 0.26%p (3/3 wins)** | **49.52% ± 0.90%** | **51.40% ± 0.29%** | **+1.88%p ± 1.07%p (3/3 wins)** |
+## 2. Gate B, Gate C, and 4-Backbone Pareto (Gate D)
 
-- **Variance Stabilization**: Cross-architecture KD cuts seed-to-seed standard deviation by **2.7×** on overall mIoU (`0.21% → 0.08%`) and **3.1×** on Safety-6 mIoU (`0.90% → 0.29%`), improving **6/6 safety classes** on the 3-seed average (`traffic_light +2.75%p`, `bicycle +2.44%p`, `traffic_sign +2.11%p`, `person +1.59%p`, `rider +1.51%p`, `motorcycle +0.89%p`).
+- **Gate B (Teacher Ceiling on Validation)**: Offline `EoMT-L + OneFormer-Swin-L` stride-4 cache reached **`90.34%` mIoU** (`84.83%` safety) vs online `SegFormer-B5` **`87.58%`** (`+2.77%p`, pass threshold `>= +2.0%p`).
+- **Gate C (40-epoch Loss Ablation on Validation)**: `pm_cwd_ls` (`69.84%`, safety `62.01%`) vs `v5_full` (`70.45%`, safety `63.61%`, `+0.61%p` mIoU and `+1.60%p` safety -> `v5_full` selected).
 
-![3-Seed Reproducibility and Per-Class IoU Gain](../assets/figures/kd-3seed-per-class.png)
+| Backbone (55 ep, `v5_full`) | Params | `512` Val FP32 | `384` Val FP32 | `384` Val INT8 | PTQ Drop | `384` CPU INT8 | Speedup | Gate D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| **`MobileNetV4-Medium`** | `7.94M` | `71.91%` | `69.32%` | **`68.56%`** | **`-0.76%p`** | **`22.26 ms` (`44.9 FPS`)** | **`1.71x`** | **Pass** |
+| `HGNetV2-B2` | `7.18M` | `74.46%` | `72.85%` | `69.90%` | `-2.95%p` | `49.72 ms` (`20.1 FPS`) | `1.31x` | Blocked |
+| `HGNetV2-B1` | `3.03M` | `72.96%` | `70.86%` | `66.89%` | `-3.97%p` | `40.08 ms` (`25.0 FPS`) | `1.08x` | Blocked |
+| `HGNetV2-B0` | `2.44M` | `71.68%` | `69.05%` | `65.64%` | `-3.40%p` | `30.84 ms` (`32.4 FPS`) | `1.05x` | Blocked |
 
----
+## 3. Zero-Shot Transfer, Corruption Stress, Calibration, and OOD
 
-## 2. 384×768 4-Method Objective Ablation (`MobileNetV4-Small 1.50M`, `seed=378`)
+- **KITTI Semantics Zero-Shot (`200` frames, `512x1024`)**: **`57.63%` mIoU** (`+6.31%p` vs v4 `51.32%`), **`45.31%` safety** (`+12.22%p` vs v4 `33.09%`), `89.59%` pixel accuracy.
+- **Cityscapes-C 15x5 (`100` frames, severities 1 to 5)**: `48.55%` all-15 mean, **`50.16%` strictly unseen-11 mean** (`elastic 72.89%`, `contrast 71.26%`, `brightness 70.51%`, `frost 66.22%`, `defocus 61.11%`), `44.13%` seen-4 mean (`fog 71.16%`, `motion_blur 56.95%`).
+- **Validation-Only Temperature Scaling (`T* = 0.88`)**: `locked_eval ECE` drops from **`0.0130` to `0.0028`** (`-78.5%`) with `0.00%p` mIoU change and selective prediction `AURC = 0.0044`.
+- **Real SMIYC OOD Detection (Training-Free MSP, `T = 0.88`)**:
 
-| Method | Locked mIoU (Δ) | Safety-6 mIoU (Δ) | Pixel Acc | Locked ECE | KITTI Zero-Shot (Δ) | KITTI Safety (Δ) |
-|---|---:|---:|---:|---:|---:|---:|
-| `baseline` (CE+Dice) | 61.65% | 50.25% | 93.12% | 0.0151 | 46.71% | 20.41% |
-| `pixel_kl` (Naive Pixel KL) | 59.25% (**-2.41%p**) | 44.54% (**-5.71%p**) | 92.86% | 0.0368 | 44.29% (-2.42%p) | 20.78% (+0.37%p) |
-| **`cwd` (Spatial CWD Only)** | **63.07% (+1.42%p)** | **51.92% (+1.66%p)** | **93.28%** | 0.0296 | **47.38% (+0.67%p)** | **27.53% (+7.12%p)** |
-| `cwd_feat` (CWD + 4-Stage Feat) | 62.00% (+0.35%p) | 51.50% (+1.25%p) | 93.22% | 0.0306 | 45.97% (-0.74%p) | 26.08% (+5.67%p) |
+| SMIYC Split | Frames | MSP AUROC | MSP AP | MSP FPR@95 | SML AUROC | MaxLogit AUROC | Energy AUROC |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `RoadObstacle21` | `30` | **98.49%** | **46.22%** | **5.50%** | `73.52%` | `59.41%` | `42.78%` |
+| `RoadAnomaly21` | `10` | **76.87%** | **37.58%** | `64.95%` | `69.25%` | `58.16%` | `51.79%` |
 
-![384x768 KD Objective Ablation](../assets/figures/kd-method-ablation-384.png)
+## 4. Per-Class Locked Evaluation IoU (`512x1024`)
 
----
+![19-Class Per-Class IoU](../assets/figures/kd-v5-per-class.png)
 
-## 3. 3-Tier Pareto Frontier, Validation-Only INT8 Gate & L4 BF16 Latency
-
-| Architecture / Profile | Params (Conv/BN) | FP32 → INT8 (MiB) | FP32 Argmax Parity | Val mIoU Drop | Val Safety Drop | CPU p50 Speedup | Gate Result | Locked mIoU (FP32 → INT8) |
-|---|---:|---:|---:|---:|---:|---:|:---:|---:|
-| `MobileNetV4-Small` (`v3`) | 1.50M (57/55) | 5.72 → 1.76 (-69.3%) | 100.0% (`1.9e-5`) | 0.55%p | 0.42%p | 1.04× (16.8→15.9ms) | Rejected (<1.2×) | 61.95% → 61.43% |
-| `MobileNetV3-Large` (`v3`) | 3.30M (74/56) | 12.59 → 3.68 (-70.8%) | 100.0% (`2.4e-5`) | **6.46%p** | **6.06%p** | **0.72×** (24.2→33.2ms) | **Blocked (FP32)** | 64.84% → 59.32% |
-| **`MobileNetV4-Medium` (`v3-max`)** | **7.54M (88/86)** | **28.71 → 7.91 (-72.5%)** | **100.0% (`1.7e-5`)** | **0.95%p** | **0.77%p** | **1.55×** (38.1→24.7ms) | **PASS (INT8)** | **68.51% → 67.95%** |
-| **`MobileNetV4-Medium` (`v4-final`)** | **7.54M (88/86)** | **28.71 → 7.91 (-72.5%)** | **100.0% (`3.6e-5`)** | **0.64%p** | **0.43%p** | **1.55×** (40.3→26.0ms) | **PASS (INT8)** | **67.35% → 66.96%** |
-
-- **NVIDIA L4 CUDA BF16 Latency (`384×768`, batch=1)**: Teacher `84.48 ms` (`11.84 FPS`), `MobileNetV4-Small` `11.07 ms` (`90.29 FPS`), `MobileNetV4-Medium (v4 Robust)` `17.48 ms` (`57.20 FPS`).
-
-![Clean Road Scene Overlays](../assets/figures/kd-road-overlays-clean.png)
-
----
-
-## 4. Validation-Only Post-Hoc Temperature Scaling
-
-| Model | Optimal $`T^*`$ (Val) | ECE Before | ECE After | Reduction | Locked mIoU Delta |
-|---|---:|---:|---:|---:|---:|
-| `MobileNetV4-Small` Baseline | 1.20 | 0.0151 | 0.0008 | -94.4% | 0.00%p |
-| `MobileNetV4-Small` CWD+Feat | **1.71** | 0.0305 | 0.0066 | **-78.5%** | 0.00%p |
-| `MobileNetV4-Medium` Baseline | 1.25 | 0.0146 | 0.0016 | -89.0% | 0.00%p |
-| `MobileNetV4-Medium` v3 Clean INT8 | **1.70** | 0.0254 | 0.0073 | **-71.4%** | 0.00%p |
-| `MobileNetV4-Medium` v4 Robust FP32 | **1.72** | 0.0253 | 0.0077 | **-69.5%** | 0.00%p |
-| `MobileNetV4-Medium` v4 Robust INT8 | **1.70** | 0.0260 | 0.0067 | **-74.2%** | 0.00%p |
-
-![Post-Hoc Temperature Scaling ECE Reduction](../assets/figures/kd-ece-calibration.png)
-
----
-
-## 5. Failure Mode & Root-Cause Analysis
-
-1. **`MobileNetV3-Large` Static INT8 Collapse (`-6.46%p`, `0.72×`)**: 18 unfused Squeeze-and-Excitation (SE) branches and HardSwish activations (`74 Conv / 56 BN`) amplified static QDQ quantization error and inserted Q/DQ stalls on CPU. `MobileNetV4-Medium` (`88 Conv / 86 BN` pure UIB `Conv-BN-ReLU`) passed all four acceptance criteria cleanly.
-2. **Clean-KD Sensor-Noise Fragility (`13.75%`)**: Clean-only distillation over-relied on high-frequency edge cues, misclassifying noisy roads and vehicles as vegetation under `σ=18` Gaussian noise. Asymmetric Robustness KD (`v4-final`) recovered `+45.84%p` (`59.59%`), outperforming the 84.6M teacher (`59.19%`).
-3. **Rare Large-Vehicle Trade-Off (`truck -7.32%p`, `bus -1.71%p`)**: Equal per-channel spatial weighting in CWD strongly boosts small vulnerable road users (6/6 positive) at the cost of higher confusion on rare, low-frequency large vehicles in the `1.50M` capacity regime.
+Safety-critical classes (`person 76.46% / 76.03%`, `bicycle 71.52% / 71.16%`, `traffic_sign 70.46% / 69.91%`, `traffic_light 61.13% / 60.44%`, `motorcycle 57.80% / 57.78%`, `rider 57.36% / 57.19%`) lose only `-0.37%p` on average after Direct Mixed-Precision INT8 quantization. Rare heavy vehicles also hold strong scores (`bus 82.87%`, `truck 73.81%`, `train 71.00%`).

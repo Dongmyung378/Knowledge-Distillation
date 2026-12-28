@@ -1,0 +1,792 @@
+{
+  "schema_version": 5,
+  "study": "driving-seg-kd-l4-v5",
+  "flagship_arch": "mobilenetv4_medium_in12k",
+  "parameter_count": 7937635,
+  "selected_method": "v5_full",
+  "dataset": {
+    "primary": "Cityscapes 19-class (512x1024, group-disjoint)",
+    "splits": {
+      "train": 2480,
+      "validation": 495,
+      "locked_eval": 500
+    },
+    "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+    "freeze_sha256": "1c6c4b44550b3d6b8ca8d4c935b4ed28d3ae347c146c901ad6ee9386feb3da92",
+    "zero_shot": "KITTI Semantics (200 official frames, 512x1024)",
+    "ood": "SMIYC (RoadObstacle21 30 frames + RoadAnomaly21 10 frames)"
+  },
+  "gate_b_teacher": {
+    "ensemble_s4_val_miou_pct": 90.342,
+    "ensemble_s4_safety_miou_pct": 84.831,
+    "segformer_b5_val_miou_pct": 87.575,
+    "ensemble_gain_pp": 2.766,
+    "gate_b_threshold_pp": 2.0,
+    "gate_b_passed": true
+  },
+  "gate_c_ablation": {
+    "baseline_val_miou_pct": 70.877,
+    "pm_cwd_ls_val_miou_pct": 69.84,
+    "v5_full_val_miou_pct": 70.446,
+    "mgd_lovasz_boundary_gain_pp": 0.606,
+    "keep_online_mgd": true,
+    "selected_method": "v5_full"
+  },
+  "gate_d_pareto_384x768": {
+    "candidates": [
+      {
+        "arch": "mobilenetv4_medium_in12k",
+        "fpn_dim": 128,
+        "decoder_context": "sppm",
+        "fp32_miou_pct": 69.324,
+        "int8_miou_pct": 68.563,
+        "ptq_drop_pp": 0.762,
+        "fp32_cpu_ms": 38.15,
+        "int8_cpu_ms": 22.26,
+        "cpu_speedup": 1.714,
+        "gate_d_passed": true
+      },
+      {
+        "arch": "hgnetv2_b2",
+        "fpn_dim": 128,
+        "decoder_context": "sppm",
+        "fp32_miou_pct": 72.846,
+        "int8_miou_pct": 69.899,
+        "ptq_drop_pp": 2.946,
+        "fp32_cpu_ms": 65.03,
+        "int8_cpu_ms": 49.72,
+        "cpu_speedup": 1.308,
+        "gate_d_passed": false
+      },
+      {
+        "arch": "hgnetv2_b1",
+        "fpn_dim": 128,
+        "decoder_context": "sppm",
+        "fp32_miou_pct": 70.857,
+        "int8_miou_pct": 66.891,
+        "ptq_drop_pp": 3.967,
+        "fp32_cpu_ms": 43.11,
+        "int8_cpu_ms": 40.08,
+        "cpu_speedup": 1.076,
+        "gate_d_passed": false
+      },
+      {
+        "arch": "hgnetv2_b0",
+        "fpn_dim": 96,
+        "decoder_context": "sppm",
+        "fp32_miou_pct": 69.047,
+        "int8_miou_pct": 65.643,
+        "ptq_drop_pp": 3.404,
+        "fp32_cpu_ms": 32.45,
+        "int8_cpu_ms": 30.84,
+        "cpu_speedup": 1.052,
+        "gate_d_passed": false
+      }
+    ],
+    "winner": {
+      "arch": "mobilenetv4_medium_in12k",
+      "fpn_dim": 128,
+      "decoder_context": "sppm",
+      "fp32_miou_pct": 69.324,
+      "int8_miou_pct": 68.563,
+      "ptq_drop_pp": 0.762,
+      "fp32_cpu_ms": 38.15,
+      "int8_cpu_ms": 22.26,
+      "cpu_speedup": 1.714,
+      "gate_d_passed": true
+    }
+  },
+  "phase_d_512_val": {
+    "mobilenetv4_medium_in12k": {
+      "params": 7937635,
+      "val_miou_pct": 71.91,
+      "val_safety_pct": 65.15
+    },
+    "hgnetv2_b2": {
+      "params": 7180115,
+      "val_miou_pct": 74.46,
+      "val_safety_pct": 69.79
+    },
+    "hgnetv2_b1": {
+      "params": 3032147,
+      "val_miou_pct": 72.96,
+      "val_safety_pct": 67.71
+    },
+    "hgnetv2_b0": {
+      "params": 2441747,
+      "val_miou_pct": 71.68,
+      "val_safety_pct": 65.81
+    }
+  },
+  "wiseft_selection": {
+    "selected_alpha": 0.35,
+    "val_miou": 0.732698,
+    "arch": "mobilenetv4_medium_in12k"
+  },
+  "three_seed_dg_val": {
+    "seeds": [
+      378,
+      379,
+      380
+    ],
+    "val_miou_pct": [
+      72.9,
+      70.76,
+      71.25
+    ],
+    "val_safety_pct": [
+      65.84,
+      64.43,
+      64.68
+    ],
+    "val_miou_mean_sd": [
+      71.64,
+      1.12
+    ],
+    "val_safety_mean_sd": [
+      64.98,
+      0.75
+    ]
+  },
+  "locked_eval_512x1024": {
+    "flagship_wiseft_fp32": {
+      "schema_version": 2,
+      "split": "locked_eval",
+      "image_count": 500,
+      "miou": 0.737047,
+      "miou_percent": 73.705,
+      "safety_critical_classes": [
+        "traffic_light",
+        "traffic_sign",
+        "person",
+        "rider",
+        "motorcycle",
+        "bicycle"
+      ],
+      "safety_critical_miou": 0.657895,
+      "safety_critical_miou_percent": 65.79,
+      "pixel_accuracy": 0.952659,
+      "mean_class_accuracy": 0.837955,
+      "ece": 0.012955,
+      "valid_pixels": 229234043,
+      "present_classes": 19,
+      "per_class_iou": {
+        "road": 0.978469,
+        "sidewalk": 0.825509,
+        "building": 0.911057,
+        "wall": 0.546103,
+        "fence": 0.54787,
+        "pole": 0.544819,
+        "traffic_light": 0.611289,
+        "traffic_sign": 0.704613,
+        "vegetation": 0.913038,
+        "terrain": 0.639689,
+        "sky": 0.940655,
+        "person": 0.764623,
+        "rider": 0.573643,
+        "car": 0.932585,
+        "truck": 0.738076,
+        "bus": 0.82869,
+        "train": 0.709961,
+        "motorcycle": 0.577971,
+        "bicycle": 0.715233
+      },
+      "slices": {
+        "timeofday:daytime": {
+          "miou": 0.737047,
+          "safety_critical_miou": 0.657895,
+          "pixel_accuracy": 0.952659,
+          "valid_pixels": 229234043
+        },
+        "weather:clear": {
+          "miou": 0.737047,
+          "safety_critical_miou": 0.657895,
+          "pixel_accuracy": 0.952659,
+          "valid_pixels": 229234043
+        }
+      },
+      "runtime_backend": "pytorch:cuda",
+      "model_sha256": "f998880d9761215723156f9a5ff29fee31454306689b3322a058613eed20999e",
+      "weights_sha256": "a7be5e790e3e027b9af57033176e5c98a41f3106bf06b0a8301612c97b0de8b2",
+      "parameter_count": 7937635,
+      "arch": "mobilenetv4_medium_in12k",
+      "role": "student",
+      "model_bytes": 32206831,
+      "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+      "image_size": [
+        512,
+        1024
+      ],
+      "freeze_sha256": "1c6c4b44550b3d6b8ca8d4c935b4ed28d3ae347c146c901ad6ee9386feb3da92"
+    },
+    "flagship_direct_ptq_int8": {
+      "schema_version": 2,
+      "split": "locked_eval",
+      "image_count": 500,
+      "miou": 0.730556,
+      "miou_percent": 73.056,
+      "safety_critical_classes": [
+        "traffic_light",
+        "traffic_sign",
+        "person",
+        "rider",
+        "motorcycle",
+        "bicycle"
+      ],
+      "safety_critical_miou": 0.654187,
+      "safety_critical_miou_percent": 65.419,
+      "pixel_accuracy": 0.950714,
+      "mean_class_accuracy": 0.833653,
+      "ece": 0.013636,
+      "valid_pixels": 229234043,
+      "present_classes": 19,
+      "per_class_iou": {
+        "road": 0.976447,
+        "sidewalk": 0.811507,
+        "building": 0.908545,
+        "wall": 0.529319,
+        "fence": 0.550237,
+        "pole": 0.53851,
+        "traffic_light": 0.604395,
+        "traffic_sign": 0.6991,
+        "vegetation": 0.910024,
+        "terrain": 0.614039,
+        "sky": 0.939449,
+        "person": 0.760318,
+        "rider": 0.571936,
+        "car": 0.930801,
+        "truck": 0.736666,
+        "bus": 0.82748,
+        "train": 0.682413,
+        "motorcycle": 0.577789,
+        "bicycle": 0.711582
+      },
+      "slices": {
+        "timeofday:daytime": {
+          "miou": 0.730556,
+          "safety_critical_miou": 0.654187,
+          "pixel_accuracy": 0.950714,
+          "valid_pixels": 229234043
+        },
+        "weather:clear": {
+          "miou": 0.730556,
+          "safety_critical_miou": 0.654187,
+          "pixel_accuracy": 0.950714,
+          "valid_pixels": 229234043
+        }
+      },
+      "runtime_backend": "onnxruntime:CPUExecutionProvider",
+      "model_sha256": "5b6da08c48c2448bcb68e1acd772452280576fb21a0207dd6013aedc1bdfc799",
+      "model_bytes": 8710726,
+      "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+      "image_size": [
+        512,
+        1024
+      ]
+    },
+    "flagship_qat_int8_comparison": {
+      "schema_version": 2,
+      "split": "locked_eval",
+      "image_count": 500,
+      "miou": 0.696852,
+      "miou_percent": 69.685,
+      "safety_critical_classes": [
+        "traffic_light",
+        "traffic_sign",
+        "person",
+        "rider",
+        "motorcycle",
+        "bicycle"
+      ],
+      "safety_critical_miou": 0.614158,
+      "safety_critical_miou_percent": 61.416,
+      "pixel_accuracy": 0.947062,
+      "mean_class_accuracy": 0.805382,
+      "ece": 0.017901,
+      "valid_pixels": 229234043,
+      "present_classes": 19,
+      "per_class_iou": {
+        "road": 0.975647,
+        "sidewalk": 0.814618,
+        "building": 0.903175,
+        "wall": 0.514458,
+        "fence": 0.478619,
+        "pole": 0.525326,
+        "traffic_light": 0.563517,
+        "traffic_sign": 0.67507,
+        "vegetation": 0.905111,
+        "terrain": 0.596984,
+        "sky": 0.931609,
+        "person": 0.728906,
+        "rider": 0.542746,
+        "car": 0.918984,
+        "truck": 0.598911,
+        "bus": 0.76409,
+        "train": 0.627713,
+        "motorcycle": 0.484435,
+        "bicycle": 0.690277
+      },
+      "slices": {
+        "timeofday:daytime": {
+          "miou": 0.696852,
+          "safety_critical_miou": 0.614158,
+          "pixel_accuracy": 0.947062,
+          "valid_pixels": 229234043
+        },
+        "weather:clear": {
+          "miou": 0.696852,
+          "safety_critical_miou": 0.614158,
+          "pixel_accuracy": 0.947062,
+          "valid_pixels": 229234043
+        }
+      },
+      "runtime_backend": "onnxruntime:CPUExecutionProvider",
+      "model_sha256": "ccc23ef8139417a31c67850939041579c0acb9ad1347fd8459b73b0f7d45533a",
+      "model_bytes": 8754681,
+      "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+      "image_size": [
+        512,
+        1024
+      ],
+      "freeze_sha256": "1c6c4b44550b3d6b8ca8d4c935b4ed28d3ae347c146c901ad6ee9386feb3da92"
+    }
+  },
+  "direct_ptq_cpu_benchmark_512x1024": {
+    "schema_version": 2,
+    "backend": "onnxruntime:CPUExecutionProvider",
+    "device": "cpu",
+    "precision": "int8",
+    "threads": 4,
+    "host": "x86_64",
+    "platform": "Linux",
+    "model_filename": "student-int8.onnx",
+    "model_sha256": "5b6da08c48c2448bcb68e1acd772452280576fb21a0207dd6013aedc1bdfc799",
+    "model_bytes": 8710726,
+    "model_mib": 8.307,
+    "image_size": [
+      512,
+      1024
+    ],
+    "batch_size": 1,
+    "warmup": 4,
+    "runs": 15,
+    "latency_ms": {
+      "mean": 40.9936,
+      "p50": 40.8011,
+      "p95": 42.6347,
+      "min": 40.1078,
+      "max": 43.2919,
+      "fps_p50": 24.51,
+      "fps_mean": 24.39
+    }
+  },
+  "locked_eval_384x768_parity": {
+    "schema_version": 2,
+    "split": "locked_eval",
+    "image_count": 500,
+    "miou": 0.711053,
+    "miou_percent": 71.105,
+    "safety_critical_classes": [
+      "traffic_light",
+      "traffic_sign",
+      "person",
+      "rider",
+      "motorcycle",
+      "bicycle"
+    ],
+    "safety_critical_miou": 0.612407,
+    "safety_critical_miou_percent": 61.241,
+    "pixel_accuracy": 0.946366,
+    "mean_class_accuracy": 0.81429,
+    "ece": 0.014685,
+    "valid_pixels": 129197089,
+    "present_classes": 19,
+    "per_class_iou": {
+      "road": 0.975052,
+      "sidewalk": 0.80232,
+      "building": 0.901174,
+      "wall": 0.522587,
+      "fence": 0.521195,
+      "pole": 0.486489,
+      "traffic_light": 0.56201,
+      "traffic_sign": 0.650179,
+      "vegetation": 0.902058,
+      "terrain": 0.619882,
+      "sky": 0.93327,
+      "person": 0.723833,
+      "rider": 0.532028,
+      "car": 0.920043,
+      "truck": 0.762536,
+      "bus": 0.816026,
+      "train": 0.672939,
+      "motorcycle": 0.52603,
+      "bicycle": 0.680359
+    },
+    "slices": {
+      "timeofday:daytime": {
+        "miou": 0.711053,
+        "safety_critical_miou": 0.612407,
+        "pixel_accuracy": 0.946366,
+        "valid_pixels": 129197089
+      },
+      "weather:clear": {
+        "miou": 0.711053,
+        "safety_critical_miou": 0.612407,
+        "pixel_accuracy": 0.946366,
+        "valid_pixels": 129197089
+      }
+    },
+    "runtime_backend": "pytorch:cuda",
+    "model_sha256": "f998880d9761215723156f9a5ff29fee31454306689b3322a058613eed20999e",
+    "weights_sha256": "a7be5e790e3e027b9af57033176e5c98a41f3106bf06b0a8301612c97b0de8b2",
+    "parameter_count": 7937635,
+    "arch": "mobilenetv4_medium_in12k",
+    "role": "student",
+    "model_bytes": 32206831,
+    "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+    "image_size": [
+      384,
+      768
+    ],
+    "freeze_sha256": "1c6c4b44550b3d6b8ca8d4c935b4ed28d3ae347c146c901ad6ee9386feb3da92"
+  },
+  "paired_bootstrap_95ci": {
+    "n_images": 500,
+    "num_resamples": 10000,
+    "miou_a_pct": 71.2225,
+    "miou_b_pct": 73.7047,
+    "delta_pp": 2.4822,
+    "ci_low_pp": 1.7672,
+    "ci_high_pp": 3.3115,
+    "p_value_two_sided": 0.0,
+    "significant_at_alpha": true
+  },
+  "temperature_calibration": {
+    "split": "locked_eval",
+    "temperature": 0.88,
+    "miou_before": 0.737047,
+    "miou_after": 0.737047,
+    "safety_miou_before": 0.657895,
+    "safety_miou_after": 0.657895,
+    "ece_before": 0.012955,
+    "ece_after": 0.002786,
+    "ece_reduction_pct": 78.49
+  },
+  "selective_prediction_aurc": 0.004387,
+  "zero_shot_kitti_200": {
+    "schema_version": 2,
+    "split": "zero_shot_eval",
+    "image_count": 200,
+    "miou": 0.576273,
+    "miou_percent": 57.627,
+    "safety_critical_classes": [
+      "traffic_light",
+      "traffic_sign",
+      "person",
+      "rider",
+      "motorcycle",
+      "bicycle"
+    ],
+    "safety_critical_miou": 0.453142,
+    "safety_critical_miou_percent": 45.314,
+    "pixel_accuracy": 0.89587,
+    "mean_class_accuracy": 0.733424,
+    "ece": 0.017042,
+    "valid_pixels": 100837602,
+    "present_classes": 19,
+    "per_class_iou": {
+      "road": 0.892462,
+      "sidewalk": 0.433812,
+      "building": 0.816219,
+      "wall": 0.326886,
+      "fence": 0.398656,
+      "pole": 0.492355,
+      "traffic_light": 0.615659,
+      "traffic_sign": 0.558068,
+      "vegetation": 0.879055,
+      "terrain": 0.610797,
+      "sky": 0.948513,
+      "person": 0.382205,
+      "rider": 0.374618,
+      "car": 0.896196,
+      "truck": 0.359859,
+      "bus": 0.560505,
+      "train": 0.61502,
+      "motorcycle": 0.381088,
+      "bicycle": 0.407212
+    },
+    "slices": {
+      "timeofday:daytime": {
+        "miou": 0.576273,
+        "safety_critical_miou": 0.453142,
+        "pixel_accuracy": 0.89587,
+        "valid_pixels": 100837602
+      },
+      "weather:clear": {
+        "miou": 0.576273,
+        "safety_critical_miou": 0.453142,
+        "pixel_accuracy": 0.89587,
+        "valid_pixels": 100837602
+      }
+    },
+    "runtime_backend": "pytorch:cuda",
+    "model_sha256": "f998880d9761215723156f9a5ff29fee31454306689b3322a058613eed20999e",
+    "weights_sha256": "a7be5e790e3e027b9af57033176e5c98a41f3106bf06b0a8301612c97b0de8b2",
+    "parameter_count": 7937635,
+    "arch": "mobilenetv4_medium_in12k",
+    "role": "student",
+    "model_bytes": 32206831,
+    "manifest_sha256": "99db3039001789a46952f73490e9594fc31be53149d799c98b65a851f99869c5",
+    "image_size": [
+      512,
+      1024
+    ]
+  },
+  "cityscapes_c_15x5": {
+    "frames": 100,
+    "mean_all_pct": 48.55,
+    "mean_seen_4_pct": 44.13,
+    "mean_unseen_11_pct": 50.16,
+    "per_corruption": {
+      "gaussian_noise": {
+        "s1": 0.592565,
+        "s2": 0.449909,
+        "s3": 0.307212,
+        "s4": 0.099529,
+        "s5": 0.013355,
+        "mean_miou": 0.292514
+      },
+      "shot_noise": {
+        "s1": 0.497016,
+        "s2": 0.335579,
+        "s3": 0.110068,
+        "s4": 0.00736,
+        "s5": 0.007204,
+        "mean_miou": 0.191445
+      },
+      "fog": {
+        "s1": 0.741654,
+        "s2": 0.738519,
+        "s3": 0.725483,
+        "s4": 0.701381,
+        "s5": 0.650852,
+        "mean_miou": 0.711578
+      },
+      "motion_blur": {
+        "s1": 0.71715,
+        "s2": 0.673416,
+        "s3": 0.592422,
+        "s4": 0.482518,
+        "s5": 0.382094,
+        "mean_miou": 0.56952
+      },
+      "impulse_noise": {
+        "s1": 0.536048,
+        "s2": 0.330536,
+        "s3": 0.147411,
+        "s4": 0.05437,
+        "s5": 0.033161,
+        "mean_miou": 0.220305
+      },
+      "defocus_blur": {
+        "s1": 0.734253,
+        "s2": 0.705561,
+        "s3": 0.652148,
+        "s4": 0.561225,
+        "s5": 0.402517,
+        "mean_miou": 0.611141
+      },
+      "glass_blur": {
+        "s1": 0.493035,
+        "s2": 0.307669,
+        "s3": 0.304295,
+        "s4": 0.213433,
+        "s5": 0.1742,
+        "mean_miou": 0.298526
+      },
+      "zoom_blur": {
+        "s1": 0.525846,
+        "s2": 0.410123,
+        "s3": 0.323089,
+        "s4": 0.267892,
+        "s5": 0.231937,
+        "mean_miou": 0.351777
+      },
+      "frost": {
+        "s1": 0.7273,
+        "s2": 0.708852,
+        "s3": 0.693845,
+        "s4": 0.632864,
+        "s5": 0.547952,
+        "mean_miou": 0.662163
+      },
+      "snow": {
+        "s1": 0.667135,
+        "s2": 0.492853,
+        "s3": 0.261772,
+        "s4": 0.114651,
+        "s5": 0.049313,
+        "mean_miou": 0.317145
+      },
+      "brightness": {
+        "s1": 0.742399,
+        "s2": 0.734935,
+        "s3": 0.708765,
+        "s4": 0.686802,
+        "s5": 0.652402,
+        "mean_miou": 0.705061
+      },
+      "contrast": {
+        "s1": 0.745318,
+        "s2": 0.733439,
+        "s3": 0.71791,
+        "s4": 0.699626,
+        "s5": 0.666887,
+        "mean_miou": 0.712636
+      },
+      "elastic_transform": {
+        "s1": 0.74547,
+        "s2": 0.74403,
+        "s3": 0.738852,
+        "s4": 0.728327,
+        "s5": 0.688061,
+        "mean_miou": 0.728948
+      },
+      "pixelate": {
+        "s1": 0.70102,
+        "s2": 0.623524,
+        "s3": 0.359001,
+        "s4": 0.255833,
+        "s5": 0.148109,
+        "mean_miou": 0.417497
+      },
+      "jpeg_compression": {
+        "s1": 0.649496,
+        "s2": 0.5999,
+        "s3": 0.531169,
+        "s4": 0.412864,
+        "s5": 0.2689,
+        "mean_miou": 0.492466
+      }
+    }
+  },
+  "ood_smiyc": {
+    "RoadAnomaly21": {
+      "frames": 10,
+      "msp": {
+        "auroc": 0.76868,
+        "ap": 0.375758,
+        "fpr95": 0.649525,
+        "pixels_evaluated": 2000000
+      },
+      "max_logit": {
+        "auroc": 0.581575,
+        "ap": 0.269799,
+        "fpr95": 0.932752,
+        "pixels_evaluated": 2000000
+      },
+      "energy": {
+        "auroc": 0.51793,
+        "ap": 0.183938,
+        "fpr95": 0.943475,
+        "pixels_evaluated": 2000000
+      },
+      "sml": {
+        "auroc": 0.692475,
+        "ap": 0.331273,
+        "fpr95": 0.891398,
+        "pixels_evaluated": 2000000
+      }
+    },
+    "RoadObstacle21": {
+      "frames": 30,
+      "msp": {
+        "auroc": 0.984875,
+        "ap": 0.462172,
+        "fpr95": 0.05495,
+        "pixels_evaluated": 2000000
+      },
+      "max_logit": {
+        "auroc": 0.594085,
+        "ap": 0.165373,
+        "fpr95": 0.999812,
+        "pixels_evaluated": 2000000
+      },
+      "energy": {
+        "auroc": 0.427784,
+        "ap": 0.066503,
+        "fpr95": 0.999835,
+        "pixels_evaluated": 2000000
+      },
+      "sml": {
+        "auroc": 0.735243,
+        "ap": 0.21784,
+        "fpr95": 0.97865,
+        "pixels_evaluated": 2000000
+      }
+    }
+  },
+  "release_models": {
+    "v5_wiseft_int8": {
+      "filename": "v5-mobilenetv4-medium-wiseft-int8.onnx",
+      "arch": "mobilenetv4_medium_in12k",
+      "precision": "int8_qdq_mixed_ptq",
+      "image_size": [
+        512,
+        1024
+      ],
+      "bytes": 8710726,
+      "mib": 8.31,
+      "sha256": "5b6da08c48c2448bcb68e1acd772452280576fb21a0207dd6013aedc1bdfc799",
+      "locked_eval_miou_pct": 73.06,
+      "locked_eval_safety_pct": 65.42,
+      "cpu_4t_p50_ms": 40.8
+    },
+    "v5_wiseft_webgpu_fp16": {
+      "filename": "v5-mobilenetv4-medium-wiseft-webgpu-fp16.onnx",
+      "arch": "mobilenetv4_medium_in12k",
+      "precision": "fp16",
+      "image_size": [
+        512,
+        1024
+      ],
+      "bytes": 15906093,
+      "mib": 15.17,
+      "sha256": "53c3e632b11144c3d183f17d0cf79c98cb0832f65ab009b2c5c7a19bfa2401e1",
+      "cloudflare_pages_25mib_safe": true
+    },
+    "v5_wiseft_fp32": {
+      "filename": "v5-mobilenetv4-medium-wiseft-fp32.onnx",
+      "arch": "mobilenetv4_medium_in12k",
+      "precision": "fp32",
+      "image_size": [
+        512,
+        1024
+      ],
+      "bytes": 31684809,
+      "mib": 30.22,
+      "sha256": "a13c772306382942bb6f3115954fe8c88e73aedae391e863dc4ea94fd9c779af",
+      "locked_eval_miou_pct": 73.70,
+      "locked_eval_safety_pct": 65.79
+    },
+    "v5_hgnetv2_b2_int8": {
+      "filename": "v5-hgnetv2-b2-int8.onnx",
+      "arch": "hgnetv2_b2",
+      "precision": "int8_qdq",
+      "image_size": [
+        384,
+        768
+      ],
+      "bytes": 7807308,
+      "mib": 7.45,
+      "sha256": "3f9f863f941bfb2c9a1b9902762f34d3497439a013d4f4187d23b3c7dc191530",
+      "val_384_int8_miou_pct": 69.9,
+      "cpu_4t_p50_ms": 49.72
+    }
+  },
+  "compute_ledger": {
+    "gpu": "NVIDIA L4 (24 GiB, asia-northeast3)",
+    "total_hours": 33.59,
+    "total_krw": 47700.0
+  }
+}

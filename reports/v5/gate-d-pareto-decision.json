@@ -1,0 +1,64 @@
+{
+  "candidates": [
+    {
+      "arch": "mobilenetv4_medium_in12k",
+      "fpn_dim": 128,
+      "decoder_context": "sppm",
+      "fp32_miou_pct": 69.324,
+      "int8_miou_pct": 68.563,
+      "ptq_drop_pp": 0.762,
+      "fp32_cpu_ms": 38.15,
+      "int8_cpu_ms": 22.26,
+      "cpu_speedup": 1.714,
+      "gate_d_passed": true
+    },
+    {
+      "arch": "hgnetv2_b2",
+      "fpn_dim": 128,
+      "decoder_context": "sppm",
+      "fp32_miou_pct": 72.846,
+      "int8_miou_pct": 69.899,
+      "ptq_drop_pp": 2.946,
+      "fp32_cpu_ms": 65.03,
+      "int8_cpu_ms": 49.72,
+      "cpu_speedup": 1.308,
+      "gate_d_passed": false
+    },
+    {
+      "arch": "hgnetv2_b1",
+      "fpn_dim": 128,
+      "decoder_context": "sppm",
+      "fp32_miou_pct": 70.857,
+      "int8_miou_pct": 66.891,
+      "ptq_drop_pp": 3.967,
+      "fp32_cpu_ms": 43.11,
+      "int8_cpu_ms": 40.08,
+      "cpu_speedup": 1.076,
+      "gate_d_passed": false
+    },
+    {
+      "arch": "hgnetv2_b0",
+      "fpn_dim": 96,
+      "decoder_context": "sppm",
+      "fp32_miou_pct": 69.047,
+      "int8_miou_pct": 65.643,
+      "ptq_drop_pp": 3.404,
+      "fp32_cpu_ms": 32.45,
+      "int8_cpu_ms": 30.84,
+      "cpu_speedup": 1.052,
+      "gate_d_passed": false
+    }
+  ],
+  "winner": {
+    "arch": "mobilenetv4_medium_in12k",
+    "fpn_dim": 128,
+    "decoder_context": "sppm",
+    "fp32_miou_pct": 69.324,
+    "int8_miou_pct": 68.563,
+    "ptq_drop_pp": 0.762,
+    "fp32_cpu_ms": 38.15,
+    "int8_cpu_ms": 22.26,
+    "cpu_speedup": 1.714,
+    "gate_d_passed": true
+  }
+}

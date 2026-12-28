@@ -1,0 +1,181 @@
+{
+  "export": {
+    "schema_version": 2,
+    "source_checkpoint_sha256": "b847e62ba5eb53df3d3f54da7b1ba3d0b8c5b57906f5cf0c8e4b88996cfe49f7",
+    "arch": "mobilenetv4_medium_in12k",
+    "parameter_count": 7903171,
+    "image_size": [
+      512,
+      1024
+    ],
+    "opset_version": 17,
+    "quantization_audit": {
+      "passed": true,
+      "strict_int8_clean": true,
+      "conv_count": 91,
+      "bn_count": 0,
+      "se_or_sigmoid_count": 0,
+      "layernorm_count": 0,
+      "hardswish_count": 0,
+      "violations": [],
+      "warnings": []
+    },
+    "fp32": {
+      "filename": "student-fp32.onnx",
+      "bytes": 31694685,
+      "sha256": "8e9d5fc0dc4db5855b6d3128bc2fded38ea9e6a62e3bd0a0ce7f23a9cc467401",
+      "parity": {
+        "checked": true,
+        "max_abs_logit_diff": 1.5e-05,
+        "pixel_argmax_agreement": 1.0
+      }
+    },
+    "int8": {
+      "exported": true,
+      "filename": "student-int8.onnx",
+      "bytes": 8754681,
+      "sha256": "ccc23ef8139417a31c67850939041579c0acb9ad1347fd8459b73b0f7d45533a",
+      "quant_format": "QDQ",
+      "per_channel": true,
+      "calibrate_method": "minmax",
+      "mixed_adverse_count": 16,
+      "excluded_sensitive_nodes": [
+        "/student/encoder/conv_stem/Conv",
+        "/student/decoder/fuse_head/fuse_head.2/Conv"
+      ],
+      "calibration_count": 64,
+      "calibration_manifest_sha256": "9323e1a43ad654b72cd5d7c00a6f551165caa518368ac7cc011d4395eaf2fe88"
+    },
+    "acceptance_policy": {
+      "max_miou_drop_pp": 1.0,
+      "max_safety_miou_drop_pp": 1.5,
+      "minimum_cpu_p50_speedup": 1.2,
+      "requires_smaller_file_than_fp32": true,
+      "selection_split": "validation"
+    }
+  },
+  "webgpu_fp16": {
+    "exported": true,
+    "converter": "onnxconverter_common",
+    "ort_verified": true,
+    "filename": "student-webgpu-fp16.onnx",
+    "bytes": 15915827,
+    "mib": 15.179,
+    "sha256": "27231bc401f5772555ee3108b32ade3b09669c798b439fc6ddcc4b3e467197fe",
+    "cloudflare_pages_25mib_safe": true
+  },
+  "trt10": {
+    "available": false,
+    "reason": "trtexec not found on PATH"
+  },
+  "sml_stats": {
+    "class_mean": [
+      4.575591,
+      5.429351,
+      4.911256,
+      6.025056,
+      6.078729,
+      6.211845,
+      6.42824,
+      6.252586,
+      4.821397,
+      5.941597,
+      4.920937,
+      5.643761,
+      6.189525,
+      4.987574,
+      5.226209,
+      5.623973,
+      5.502895,
+      6.090526,
+      6.386169
+    ],
+    "class_std": [
+      0.357128,
+      0.656151,
+      0.537959,
+      0.538621,
+      0.696106,
+      0.523694,
+      0.516577,
+      0.583187,
+      0.554756,
+      0.505833,
+      0.405017,
+      0.61657,
+      0.633905,
+      0.551317,
+      0.699612,
+      0.910794,
+      0.874813,
+      0.723533,
+      0.589849
+    ]
+  },
+  "val_temperature": 0.88,
+  "ood": {
+    "schema_version": 1,
+    "dataset": "kumuji/roadanomaly21_roadobstacle21",
+    "temperature": 0.88,
+    "image_size": [
+      512,
+      1024
+    ],
+    "splits": {
+      "RoadAnomaly21": {
+        "frames": 10,
+        "msp": {
+          "auroc": 0.76868,
+          "ap": 0.375758,
+          "fpr95": 0.649525,
+          "pixels_evaluated": 2000000
+        },
+        "max_logit": {
+          "auroc": 0.581575,
+          "ap": 0.269799,
+          "fpr95": 0.932752,
+          "pixels_evaluated": 2000000
+        },
+        "energy": {
+          "auroc": 0.51793,
+          "ap": 0.183938,
+          "fpr95": 0.943475,
+          "pixels_evaluated": 2000000
+        },
+        "sml": {
+          "auroc": 0.692475,
+          "ap": 0.331273,
+          "fpr95": 0.891398,
+          "pixels_evaluated": 2000000
+        }
+      },
+      "RoadObstacle21": {
+        "frames": 30,
+        "msp": {
+          "auroc": 0.984875,
+          "ap": 0.462172,
+          "fpr95": 0.05495,
+          "pixels_evaluated": 2000000
+        },
+        "max_logit": {
+          "auroc": 0.594085,
+          "ap": 0.165373,
+          "fpr95": 0.999812,
+          "pixels_evaluated": 2000000
+        },
+        "energy": {
+          "auroc": 0.427784,
+          "ap": 0.066503,
+          "fpr95": 0.999835,
+          "pixels_evaluated": 2000000
+        },
+        "sml": {
+          "auroc": 0.735243,
+          "ap": 0.21784,
+          "fpr95": 0.97865,
+          "pixels_evaluated": 2000000
+        }
+      }
+    }
+  }
+}

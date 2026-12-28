@@ -1,4 +1,4 @@
-"""Portfolio-grade visualizers for road-scene overlays, Pareto curves, and safety-class gains."""
+"""Plotting utilities for segmentation overlays, Pareto curves, and per-class gains."""
 
 from __future__ import annotations
 

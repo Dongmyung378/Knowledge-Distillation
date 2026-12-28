@@ -7,7 +7,7 @@ import json
 import random
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
@@ -39,6 +39,179 @@ def file_sha256(path: str | Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def compute_image_dhash(img: Image.Image, hash_size: int = 8) -> int:
+    """Compute 64-bit perceptual difference hash (dHash) for cross-split leakage detection."""
+    gray = img.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.BILINEAR)
+    arr = np.asarray(gray, dtype=np.int16)
+    diff = arr[:, 1:] > arr[:, :-1]
+    bits = 0
+    for bit in diff.reshape(-1):
+        bits = (bits << 1) | int(bool(bit))
+    return bits
+
+
+def check_cross_split_dhash_leakage(
+    manifest: Mapping[str, Any],
+    dataset_root: str | Path,
+    *,
+    max_hamming: int = 2,
+    splits: tuple[str, ...] = ("train", "validation", "locked_eval"),
+) -> dict[str, Any]:
+    """Detect near-duplicate image leakage across train / validation / locked_eval splits."""
+    root = Path(dataset_root)
+    split_hashes: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    for rec in manifest.get("records", []):
+        sp = rec.get("split")
+        if sp not in splits:
+            continue
+        p = safe_dataset_path(root, rec["image_path"])
+        with Image.open(p) as im:
+            split_hashes[sp].append((rec["id"], compute_image_dhash(im)))
+
+    leaks: list[dict[str, Any]] = []
+    present = [s for s in splits if split_hashes[s]]
+    for i in range(len(present)):
+        for j in range(i + 1, len(present)):
+            s1, s2 = present[i], present[j]
+            for id1, h1 in split_hashes[s1]:
+                for id2, h2 in split_hashes[s2]:
+                    dist = (h1 ^ h2).bit_count()
+                    if dist <= int(max_hamming):
+                        leaks.append({"split_a": s1, "id_a": id1, "split_b": s2, "id_b": id2, "hamming": dist})
+    return {"passed": len(leaks) == 0, "leak_count": len(leaks), "leaks": leaks[:25]}
+
+
+def build_cityscapes_hf_group_manifest(
+    dataset_root: str | Path,
+    *,
+    group_by_stem: Mapping[str, str] | None = None,
+    num_sequence_groups: int = 18,
+    seed: int = 378,
+    val_groups: int = 3,
+    hash_files: bool = False,
+) -> dict[str, Any]:
+    """Build a group-disjoint Cityscapes manifest from HuggingFace mirror exports (no frame leakage).
+
+    If original city names are available in ``group_by_stem`` (stem -> city), partitions whole
+    cities (15 train / 3 val). Otherwise partitions contiguous index blocks into ``num_sequence_groups``
+    pseudo-city clusters so adjacent video frames never cross train/validation boundaries.
+    """
+    root = Path(dataset_root).resolve()
+    train_img_dir, train_mask_dir = _find_bdd100k_dirs(root, "train")
+    val_img_dir, val_mask_dir = _find_bdd100k_dirs(root, "val")
+
+    def _collect(img_dir: Path, mask_dir: Path, official_split: str) -> list[dict[str, Any]]:
+        mask_lookup = {_canonical_bdd_stem(m): m for m in sorted(mask_dir.glob("*.png")) if "color" not in m.name.lower()}
+        items: list[dict[str, Any]] = []
+        imgs = [p for p in sorted(img_dir.iterdir()) if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
+        n_total = max(1, len(imgs))
+        for idx, img in enumerate(imgs):
+            mask = mask_lookup.get(img.stem)
+            if mask is None:
+                continue
+            if group_by_stem and img.stem in group_by_stem:
+                grp = f"city:{group_by_stem[img.stem]}"
+                city_attr = str(group_by_stem[img.stem])
+            else:
+                cluster_id = min(num_sequence_groups - 1, int((idx * num_sequence_groups) // n_total))
+                grp = f"seq_cluster:{official_split}:{cluster_id:02d}"
+                city_attr = f"cluster_{cluster_id:02d}"
+            rec: dict[str, Any] = {
+                "id": f"cityscapes_hf:{official_split}:{img.stem}",
+                "image_path": img.relative_to(root).as_posix(),
+                "mask_path": mask.relative_to(root).as_posix(),
+                "label_format": "train_id",
+                "group_id": grp,
+                "official_split": official_split,
+                "attributes": {"city": city_attr, "weather": "clear", "timeofday": "daytime", "scene": "city_street"},
+                "image_bytes": img.stat().st_size,
+                "mask_bytes": mask.stat().st_size,
+            }
+            if hash_files:
+                rec["image_sha256"] = file_sha256(img)
+                rec["mask_sha256"] = file_sha256(mask)
+            items.append(rec)
+        if not items:
+            raise ValueError(f"No matched Cityscapes HF pairs found in {official_split}")
+        return items
+
+    train_items = _collect(train_img_dir, train_mask_dir, "train")
+    val_items = _collect(val_img_dir, val_mask_dir, "val")
+
+    groups = sorted({r["group_id"] for r in train_items})
+    if len(groups) < 2:
+        raise ValueError("Group-disjoint split requires at least 2 training groups")
+    rng = random.Random(seed)
+    rng.shuffle(groups)
+    n_val = max(1, min(len(groups) - 1, int(val_groups)))
+    chosen_val = set(groups[:n_val])
+
+    records: list[dict[str, Any]] = []
+    for rec in train_items:
+        records.append({**rec, "split": "validation" if rec["group_id"] in chosen_val else "train"})
+    for rec in val_items:
+        records.append({**rec, "split": "locked_eval"})
+
+    policy = (
+        "City-disjoint 15/3 partition of official train; official val locked as locked_eval."
+        if group_by_stem
+        else f"Group-disjoint {len(groups)-n_val}/{n_val} contiguous-sequence partition of official train; official val locked as locked_eval."
+    )
+    return _finalize_manifest(
+        dataset_name="cityscapes_hf_group_disjoint",
+        split_policy=policy,
+        seed=seed,
+        records=records,
+        hash_files=hash_files,
+        enforce_group_disjoint=True,
+    )
+
+
+def build_bdd100k_zeroshot_manifest(
+    dataset_root: str | Path,
+    *,
+    hash_files: bool = False,
+) -> dict[str, Any]:
+    """Reserve BDD100K official val (1,000 real-world night/rain/day frames) strictly for zero_shot_eval."""
+    root = Path(dataset_root).resolve()
+    attrs_by_stem = _load_bdd100k_attributes(root)
+    img_dir, mask_dir = _find_bdd100k_dirs(root, "val")
+    mask_lookup = {_canonical_bdd_stem(m): m for m in sorted(mask_dir.glob("*.png")) if "color" not in m.name.lower()}
+    records: list[dict[str, Any]] = []
+    for img in sorted(img_dir.iterdir()):
+        if not img.is_file() or img.suffix.lower() not in IMAGE_EXTENSIONS:
+            continue
+        mask = mask_lookup.get(img.stem)
+        if mask is None:
+            continue
+        attr = attrs_by_stem.get(img.stem, {"weather": "unknown", "timeofday": "unknown", "scene": "unknown"})
+        rec: dict[str, Any] = {
+            "id": f"bdd100k_zs:val:{img.stem}",
+            "image_path": img.relative_to(root).as_posix(),
+            "mask_path": mask.relative_to(root).as_posix(),
+            "label_format": "train_id",
+            "group_id": f"bdd100k_zs:{img.stem}",
+            "official_split": "val",
+            "attributes": attr,
+            "image_bytes": img.stat().st_size,
+            "mask_bytes": mask.stat().st_size,
+            "split": "zero_shot_eval",
+        }
+        if hash_files:
+            rec["image_sha256"] = file_sha256(img)
+            rec["mask_sha256"] = file_sha256(mask)
+        records.append(rec)
+    if not records:
+        raise ValueError(f"No matched BDD100K val pairs found under {root}")
+    return _finalize_manifest(
+        dataset_name="bdd100k_val_zeroshot",
+        split_policy="All BDD100K official val frames reserved exclusively for zero_shot_eval (never trained).",
+        seed=0,
+        records=records,
+        hash_files=hash_files,
+    )
 
 
 def safe_dataset_path(dataset_root: str | Path, relative_path: str) -> Path:
@@ -613,6 +786,8 @@ class DrivingSegDataset(Dataset):
         hflip_prob: float = 0.5,
         color_jitter: bool = True,
         adverse_aug_prob: float = 0.15,
+        gpu_photometric: bool = False,
+        teacher_cache_dir: str | Path | None = None,
     ) -> None:
         self.records = [dict(r) for r in records]
         if not self.records:
@@ -622,40 +797,84 @@ class DrivingSegDataset(Dataset):
         self.training = bool(training)
         self.scale_range = (float(scale_range[0]), float(scale_range[1]))
         self.hflip_prob = float(hflip_prob)
-        self.color_jitter = bool(color_jitter)
+        self.color_jitter = bool(color_jitter) and not bool(gpu_photometric)
         self.adverse_aug_prob = float(adverse_aug_prob)
+        self.gpu_photometric = bool(gpu_photometric)
+        self.teacher_cache_dir = Path(teacher_cache_dir).resolve() if teacher_cache_dir is not None else None
 
     def __len__(self) -> int:
         return len(self.records)
 
-    def _random_scale_crop(self, img: Image.Image, mask: Image.Image) -> tuple[Image.Image, Image.Image]:
+    def _sample_crop_params(self, orig_w: int, orig_h: int) -> tuple[float, int, int, int, int, int, int]:
         target_h, target_w = self.image_size
-        orig_w, orig_h = img.size
         scale = random.uniform(self.scale_range[0], self.scale_range[1])
-        # Base scale aligns the image proportionally toward target_size before jitter.
         base_scale = max(target_h / max(orig_h, 1), target_w / max(orig_w, 1))
         eff_scale = base_scale * scale
         new_h = max(16, int(round(orig_h * eff_scale)))
         new_w = max(16, int(round(orig_w * eff_scale)))
-        img = img.resize((new_w, new_h), Image.BILINEAR)
-        mask = mask.resize((new_w, new_h), Image.NEAREST)
-
-        # Pad if scaled image is smaller than crop size.
         pad_h = max(0, target_h - new_h)
         pad_w = max(0, target_w - new_w)
+        top = random.randint(0, max(0, new_h + pad_h - target_h))
+        left = random.randint(0, max(0, new_w + pad_w - target_w))
+        return scale, new_h, new_w, pad_h, pad_w, top, left
+
+    def _apply_scale_crop_pil(
+        self,
+        img: Image.Image,
+        mask: Image.Image,
+        params: tuple[float, int, int, int, int, int, int],
+    ) -> tuple[Image.Image, Image.Image]:
+        target_h, target_w = self.image_size
+        _, new_h, new_w, pad_h, pad_w, top, left = params
+        img = img.resize((new_w, new_h), Image.BILINEAR)
+        mask = mask.resize((new_w, new_h), Image.NEAREST)
         if pad_h > 0 or pad_w > 0:
             padded_img = Image.new("RGB", (new_w + pad_w, new_h + pad_h), (0, 0, 0))
             padded_img.paste(img, (0, 0))
             padded_mask = Image.new("L", (new_w + pad_w, new_h + pad_h), IGNORE_INDEX)
             padded_mask.paste(mask, (0, 0))
             img, mask = padded_img, padded_mask
-            new_w, new_h = img.size
-
-        top = random.randint(0, new_h - target_h)
-        left = random.randint(0, new_w - target_w)
         img = img.crop((left, top, left + target_w, top + target_h))
         mask = mask.crop((left, top, left + target_w, top + target_h))
         return img, mask
+
+    def _transform_cached_s4_logits(
+        self,
+        t_s4: torch.Tensor,
+        *,
+        params: tuple[float, int, int, int, int, int, int] | None,
+        flipped: bool,
+    ) -> torch.Tensor:
+        """Synchronize offline FP16 s4 teacher log-logits [C, H/4, W/4] with exact image crop/flip."""
+        import torch.nn.functional as F
+
+        target_h, target_w = self.image_size
+        out_h, out_w = max(1, target_h // 4), max(1, target_w // 4)
+        x = t_s4.float().unsqueeze(0)  # [1, C, h0, w0]
+        if params is None:
+            x = F.interpolate(x, size=(out_h, out_w), mode="bilinear", align_corners=False)
+        else:
+            _, new_h, new_w, pad_h, pad_w, top, left = params
+            s4_h = max(1, int(round(new_h / 4.0)))
+            s4_w = max(1, int(round(new_w / 4.0)))
+            x = F.interpolate(x, size=(s4_h, s4_w), mode="bilinear", align_corners=False)
+            p_h = max(0, out_h - s4_h)
+            p_w = max(0, out_w - s4_w)
+            if p_h > 0 or p_w > 0:
+                x = F.pad(x, (0, p_w, 0, p_h), mode="replicate")
+            t_s4_top = min(max(0, int(round(top / 4.0))), max(0, x.shape[-2] - out_h))
+            t_s4_left = min(max(0, int(round(left / 4.0))), max(0, x.shape[-1] - out_w))
+            x = x[:, :, t_s4_top : t_s4_top + out_h, t_s4_left : t_s4_left + out_w]
+            if x.shape[-2:] != (out_h, out_w):
+                x = F.interpolate(x, size=(out_h, out_w), mode="bilinear", align_corners=False)
+        if flipped:
+            x = torch.flip(x, dims=[-1])
+        return x.squeeze(0).to(torch.float16)
+
+    def _random_scale_crop(self, img: Image.Image, mask: Image.Image) -> tuple[Image.Image, Image.Image]:
+        orig_w, orig_h = img.size
+        params = self._sample_crop_params(orig_w, orig_h)
+        return self._apply_scale_crop_pil(img, mask, params)
 
     def _photometric_augment(self, img: Image.Image) -> Image.Image:
         if self.color_jitter:
@@ -680,9 +899,16 @@ class DrivingSegDataset(Dataset):
             mask_np = map_mask_to_train_ids(np.asarray(raw_mask), rec.get("label_format", "train_id"))
         mask = Image.fromarray(mask_np, mode="L")
 
+        crop_params = None
+        crop_scale = 1.0
+        flipped = False
         if self.training:
-            img, mask = self._random_scale_crop(img, mask)
+            orig_w, orig_h = img.size
+            crop_params = self._sample_crop_params(orig_w, orig_h)
+            crop_scale = crop_params[0]
+            img, mask = self._apply_scale_crop_pil(img, mask, crop_params)
             if random.random() < self.hflip_prob:
+                flipped = True
                 img = img.transpose(Image.FLIP_LEFT_RIGHT)
                 mask = mask.transpose(Image.FLIP_LEFT_RIGHT)
             img = self._photometric_augment(img)
@@ -695,14 +921,179 @@ class DrivingSegDataset(Dataset):
         image_tensor = TF.normalize(image_tensor, mean=IMAGENET_MEAN, std=IMAGENET_STD)
         mask_tensor = torch.from_numpy(np.asarray(mask, dtype=np.int64))
         attrs = rec.get("attributes", {})
-        return {
+        sample: dict[str, Any] = {
             "image": image_tensor,
             "mask": mask_tensor,
             "id": rec["id"],
+            "crop_scale": float(crop_scale),
             "weather": str(attrs.get("weather", "unknown")),
             "timeofday": str(attrs.get("timeofday", "unknown")),
             "scene": str(attrs.get("scene", "unknown")),
         }
+        if self.teacher_cache_dir is not None:
+            safe_key = rec["id"].replace(":", "__").replace("/", "_")
+            cache_file = self.teacher_cache_dir / f"{safe_key}.pt"
+            if cache_file.is_file():
+                cached_s4 = torch.load(cache_file, map_location="cpu", weights_only=True)
+                sample["teacher_s4"] = self._transform_cached_s4_logits(
+                    cached_s4, params=crop_params, flipped=flipped
+                )
+        return sample
+
+
+def compute_rcs_sample_weights(
+    records: Sequence[Mapping[str, Any]],
+    dataset_root: str | Path,
+    *,
+    temperature: float = 0.03,
+    min_pixels: int = 32,
+) -> list[float]:
+    """Compute DAFormer-style Rare-Class Sampling (RCS) per-image sampling weights."""
+    root = Path(dataset_root)
+    class_pixel_counts = np.zeros(NUM_CLASSES, dtype=np.float64)
+    img_present_classes: list[list[int]] = []
+    for rec in records:
+        p = safe_dataset_path(root, rec["mask_path"])
+        with Image.open(p) as raw_m:
+            arr = map_mask_to_train_ids(np.asarray(raw_m), rec.get("label_format", "train_id"))
+        valid = (arr >= 0) & (arr < NUM_CLASSES)
+        counts = np.bincount(arr[valid].reshape(-1), minlength=NUM_CLASSES) if np.any(valid) else np.zeros(NUM_CLASSES)
+        class_pixel_counts += counts
+        present = [int(c) for c in range(NUM_CLASSES) if counts[c] >= min_pixels]
+        img_present_classes.append(present)
+
+    total = max(float(class_pixel_counts.sum()), 1.0)
+    freqs = class_pixel_counts / total
+    logits = (1.0 - freqs) / max(float(temperature), 1e-4)
+    logits = logits - logits.max()
+    class_probs = np.exp(logits)
+    class_probs[class_pixel_counts <= 0] = 0.0
+    if float(class_probs.sum()) > 0:
+        class_probs = class_probs / float(class_probs.sum())
+    else:
+        class_probs = np.ones(NUM_CLASSES, dtype=np.float64) / NUM_CLASSES
+
+    weights: list[float] = []
+    for present in img_present_classes:
+        if not present:
+            weights.append(1e-3)
+        else:
+            weights.append(float(max(class_probs[c] for c in present)))
+    mean_w = max(float(np.mean(weights)), 1e-9)
+    return [round(w / mean_w, 6) for w in weights]
+
+
+def apply_classmix_batch(
+    images: torch.Tensor,
+    masks: torch.Tensor,
+    *,
+    teacher_s4: torch.Tensor | None = None,
+    prob: float = 0.5,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
+    """DACS-style ClassMix: copy half of present classes from a partner frame synchronously."""
+    import torch.nn.functional as F
+
+    b = int(images.shape[0])
+    is_mixed = torch.zeros(b, dtype=torch.bool, device=images.device)
+    if b < 2 or prob <= 0.0:
+        return images, masks, teacher_s4, is_mixed
+
+    out_img = images.clone()
+    out_msk = masks.clone()
+    out_ts4 = teacher_s4.clone() if teacher_s4 is not None else None
+
+    for i in range(b):
+        if random.random() >= prob:
+            continue
+        j = (i + random.randint(1, b - 1)) % b
+        donor_m = masks[j]
+        classes = [int(c) for c in donor_m.unique().tolist() if 0 <= int(c) < NUM_CLASSES]
+        if len(classes) < 2:
+            continue
+        pick = random.sample(classes, k=max(1, len(classes) // 2))
+        sel = torch.zeros_like(donor_m, dtype=torch.bool)
+        for c in pick:
+            sel |= donor_m == c
+        if not bool(sel.any()):
+            continue
+        out_img[i] = torch.where(sel.unsqueeze(0), images[j], out_img[i])
+        out_msk[i] = torch.where(sel, donor_m, out_msk[i])
+        if out_ts4 is not None and teacher_s4 is not None:
+            sel_s4 = F.interpolate(sel.float().unsqueeze(0).unsqueeze(0), size=out_ts4.shape[-2:], mode="nearest").squeeze(0) > 0.5
+            out_ts4[i] = torch.where(sel_s4, teacher_s4[j], out_ts4[i])
+        is_mixed[i] = True
+    return out_img, out_msk, out_ts4, is_mixed
+
+
+def apply_cc_rare_copy_paste(
+    images: torch.Tensor,
+    masks: torch.Tensor,
+    *,
+    rare_classes: tuple[int, ...] = (12, 14, 15, 16, 17, 18),
+    teacher_s4: torch.Tensor | None = None,
+    prob: float = 0.35,
+    min_component_px: int = 64,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
+    """Connected-Component Rare Copy-Paste without requiring instance IDs (preserves horizon y)."""
+    import torch.nn.functional as F
+    from scipy import ndimage
+
+    b, _, h, w = images.shape
+    is_mixed = torch.zeros(b, dtype=torch.bool, device=images.device)
+    if b < 2 or prob <= 0.0:
+        return images, masks, teacher_s4, is_mixed
+
+    out_img = images.clone()
+    out_msk = masks.clone()
+    out_ts4 = teacher_s4.clone() if teacher_s4 is not None else None
+    rare_set = set(rare_classes)
+    masks_cpu = masks.detach().cpu().numpy()
+
+    for i in range(b):
+        if random.random() >= prob:
+            continue
+        j = (i + random.randint(1, b - 1)) % b
+        donor_np = masks_cpu[j]
+        rare_bin = np.isin(donor_np, list(rare_set))
+        if int(rare_bin.sum()) < min_component_px:
+            continue
+        labeled, n_comp = ndimage.label(rare_bin, structure=np.ones((3, 3), dtype=np.int32))
+        if n_comp == 0:
+            continue
+        valid_comps = [c for c in range(1, n_comp + 1) if int((labeled == c).sum()) >= min_component_px]
+        if not valid_comps:
+            continue
+        chosen_c = random.choice(valid_comps)
+        comp_mask_np = labeled == chosen_c
+        # Apply small horizontal jitter only (preserve vertical horizon y coordinate).
+        shift_x = random.randint(-max(1, w // 12), max(1, w // 12))
+        if shift_x != 0:
+            comp_shifted = np.roll(comp_mask_np, shift=shift_x, axis=1)
+            if shift_x > 0:
+                comp_shifted[:, :shift_x] = False
+            else:
+                comp_shifted[:, shift_x:] = False
+            src_img = torch.roll(images[j], shifts=shift_x, dims=-1)
+            src_msk = torch.roll(masks[j], shifts=shift_x, dims=-1)
+            src_ts4 = (
+                torch.roll(teacher_s4[j], shifts=int(round(shift_x / 4.0)), dims=-1)
+                if teacher_s4 is not None
+                else None
+            )
+            sel = torch.from_numpy(comp_shifted).to(device=images.device)
+        else:
+            src_img = images[j]
+            src_msk = masks[j]
+            src_ts4 = teacher_s4[j] if teacher_s4 is not None else None
+            sel = torch.from_numpy(comp_mask_np).to(device=images.device)
+
+        out_img[i] = torch.where(sel.unsqueeze(0), src_img, out_img[i])
+        out_msk[i] = torch.where(sel, src_msk, out_msk[i])
+        if out_ts4 is not None and src_ts4 is not None:
+            sel_s4 = F.interpolate(sel.float().unsqueeze(0).unsqueeze(0), size=out_ts4.shape[-2:], mode="nearest").squeeze(0) > 0.5
+            out_ts4[i] = torch.where(sel_s4, src_ts4, out_ts4[i])
+        is_mixed[i] = True
+    return out_img, out_msk, out_ts4, is_mixed
 
 
 def make_dataloader(
@@ -717,6 +1108,9 @@ def make_dataloader(
     pin_memory: bool = False,
     drop_last: bool = False,
     adverse_aug_prob: float = 0.15,
+    gpu_photometric: bool = False,
+    teacher_cache_dir: str | Path | None = None,
+    sample_weights: Sequence[float] | None = None,
 ) -> DataLoader:
     dataset = DrivingSegDataset(
         records,
@@ -724,6 +1118,8 @@ def make_dataloader(
         image_size=image_size,
         training=training,
         adverse_aug_prob=adverse_aug_prob,
+        gpu_photometric=gpu_photometric,
+        teacher_cache_dir=teacher_cache_dir,
     )
 
     def _seed_worker(worker_id: int) -> None:
@@ -734,10 +1130,21 @@ def make_dataloader(
 
     generator = torch.Generator()
     generator.manual_seed(seed)
+    sampler = None
+    if training and sample_weights is not None:
+        from torch.utils.data import WeightedRandomSampler
+
+        sampler = WeightedRandomSampler(
+            weights=torch.as_tensor(list(sample_weights), dtype=torch.double),
+            num_samples=len(dataset),
+            replacement=True,
+            generator=generator,
+        )
     return DataLoader(
         dataset,
         batch_size=batch_size,
-        shuffle=training,
+        shuffle=(training and sampler is None),
+        sampler=sampler,
         num_workers=num_workers,
         pin_memory=pin_memory,
         persistent_workers=num_workers > 0,

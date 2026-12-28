@@ -1,103 +1,71 @@
-# Driving Semantic Segmentation Knowledge Distillation · `seg_kd`
+# Driving Semantic Segmentation Knowledge Distillation
 
-[한국어](./README.ko.md) · [Methodology & Decisions](./docs/methodology-and-decisions.md) · [Architecture](./docs/architecture.md) · [Results](./docs/results.md) · [Verification Guide](./docs/reproduction.md) · [Summary JSON](./reports/final-summary.json)
+[한국어](README.ko.md) | [Results](docs/results.md) | [Architecture](docs/architecture.md) | [Methodology](docs/methodology-and-decisions.md) | [Reproduction](docs/reproduction.md)
 
-A cross-architecture knowledge distillation research & deployment pipeline compressing an **84.6M Vision Transformer teacher** (`SegFormer-B5`, `323.14 MiB`, `0.61 FPS` CPU) into a **7.54M Edge CNN student** (`MobileNetV4-Medium + FPN`, **ONNX INT8 `7.90 MiB`**, **`40.49 FPS`** CPU, **`57.20 FPS`** NVIDIA L4 BF16) for autonomous driving road-scene segmentation.
+![Driving Semantic Segmentation Knowledge Distillation Summary](assets/figures/en/kd-thumbnail.svg)
 
-All dataset splits (`train 2,529 / validation 446 / locked_eval 500`), loss ablations, INT8 deployment gating, and post-hoc temperature scaling are strictly fit on `validation` only, while `locked_eval` and **KITTI Semantics Zero-Shot (`200` images)** are evaluated once after SHA-256 cryptographic freezing. Using **Asymmetric Robustness KD (`v4-final`: Clean Teacher → Corrupted Student)**, the **`7.90 MiB` INT8 student achieves `59.59% mIoU` under Gaussian sensor noise (`σ=18`), surpassing the `11.2×` larger `84.6M` teacher (`59.19%`)**.
+Cross-architecture knowledge distillation for urban road-scene semantic segmentation on Cityscapes (19 classes, `512x1024`). A 3-teacher ensemble (`EoMT-L` + `OneFormer-Swin-L` + `SegFormer-B5`) is distilled into a quantization-clean `MobileNetV4-Medium + SPPM` edge CNN (`7.94M` parameters, `8.31 MiB` ONNX INT8) with zero Squeeze-and-Excitation, LayerNorm, or HardSwish layers.
 
-![Driving Semantic Segmentation KD Overview](./assets/figures/en/kd-thumbnail.svg)
+## Key Results
 
----
+All headline numbers come from a single SHA-256 frozen pass on the Cityscapes `locked_eval` split (`500` images, `512x1024`) and public external test sets.
 
-## Experimental Progression & Design Rationale
+| Metric | Flagship FP32 (`WiSE-FT`) | Direct Mixed-PTQ INT8 | Notes |
+| --- | ---: | ---: | --- |
+| Cityscapes `locked_eval` mIoU (`512x1024`) | **73.70%** | **73.06%** (`-0.65%p`) | `+2.48%p` vs `71.22%` baseline (`p < 0.0001`) |
+| Safety 6-class mIoU | **65.79%** | **65.42%** (`-0.37%p`) | Exceeds v4 84.6M SegFormer-B5 (`65.57%`) |
+| Model size / CPU 4T p50 (`512x1024`) | `30.22 MiB` | **`8.31 MiB` / `40.8 ms`** | `24.5 FPS` CPU, `38.9x` smaller than teacher |
+| `384x768` parity vs v4 (`locked_eval`) | **71.11%** (`+2.60%p`) | `68.56%` (`22.3 ms`, `44.9 FPS`) | Only backbone to pass Gate D (`1.71x` speedup) |
+| KITTI Semantics Zero-Shot (`200` frames) | **57.63%** (`45.31%` safety) | | `+6.31%p` mIoU and `+12.22%p` safety over v4 |
+| Cityscapes-C 15x5 (`100` frames) | **50.16%** unseen-11 / `48.55%` all-15 | | `fog 71.16%`, `contrast 71.26%`, `frost 66.22%` |
+| SMIYC OOD Detection (MSP, `T=0.88`) | **98.49% AUROC** (`RoadObstacle21`) | | `FPR@95 = 5.50%`, `RoadAnomaly21 = 76.87%` |
+| Validation-Only Calibration (`T*=0.88`) | **ECE `0.0130 -> 0.0028`** (`-78.5%`) | `0.0136` raw | `0.00%p` mIoU change, `AURC = 0.0044` |
 
-Every architectural, loss, quantization, and calibration choice was derived from staged diagnostics rather than guesswork (full analysis in [`docs/methodology-and-decisions.md`](./docs/methodology-and-decisions.md)):
+## Visual Summary
 
-| Stage | Core Question | Measured Evidence | Decision |
-| :--- | :--- | :--- | :--- |
-| **1. Resolution & Protocol** | Minimum resolution preserving small safety classes within a 40 FPS CPU edge budget? | `Chris1/cityscapes` full-res → `384×768` (`2,529 / 446 / 500`) + KITTI 200 zero-shot | **Adopt `384×768`** + SHA-256 freeze |
-| **2. Loss Ablation (`1.50M`)** | Pixel KL vs Spatial CWD vs 4-Stage Feature KD under `56×` ViT→CNN compression? | `pixel_kl` **`-2.41%p`** (Safety `-5.71%p`) vs **`cwd` `63.07%` (`+1.42%p`, KITTI Safety `+7.12%p`)** | **Reject `pixel_kl`**; adopt spatial `CWD` |
-| **3. 3-Seed Paired Study** | Are gains reproducible across seeds and across all 6 vulnerable road-user classes? | Shared-init 3-seed (`378/379/380`): **3/3 wins** (`+0.61%p`, Safety **`+1.88%p`**, **6/6 positive**, `2.7–3.1×` lower SD) | Reproducibility confirmed |
-| **4. 3-Tier Pareto & INT8 Gate** | Which backbone delivers real CPU speedup in static QDQ INT8 without accuracy collapse? | `V3-Large` **`-6.46%p` / `0.72×` (blocked)**; `V4-Small` `1.04× < 1.20×` (rejected); **`V4-Medium` 4/4 PASS (`67.95%`, `40.49 FPS`)** | **Adopt `MobileNetV4-Medium INT8`** (pure UIB `Conv-BN-ReLU`) |
-| **5. Asymmetric Robust KD (`v4`)** | How to fix clean INT8's collapse (`13.75%`) under Gaussian sensor noise? | Clean Teacher → Corrupted Student + BF16 QAT-KD → **`59.59%` noise (`+45.84%p`, beats 84.6M teacher `59.19%`)**, Fog `66.33%` | **Two-profile deployment** (`v3 Clean` vs `v4 Robust`) |
-| **6. Temperature Scaling (`ECE`)** | Can CWD confidence over-sharpening (`ECE 0.025–0.031`) be fixed at zero latency/mIoU cost? | Validation-only fit converges to `T* = 1.70–1.72` → **ECE `-69.5–78.5%`**, `0.00%p` mIoU delta, `0 ms` overhead | Adopt scalar `T*` post-processing |
+| 4-Backbone Static INT8 Pareto Selection (Gate D) | Progression and Out-of-Domain Generalization |
+| :---: | :---: |
+| ![4-Backbone Pareto](assets/figures/kd-v5-pareto-frontier.png) | ![Progression and DG](assets/figures/kd-v5-progression-and-dg.png) |
 
----
+| SMIYC OOD Detection and Calibration | 19-Class Locked Eval (FP32 vs Direct INT8) |
+| :---: | :---: |
+| ![OOD and Calibration](assets/figures/kd-v5-ood-and-calibration.png) | ![19-Class IoU](assets/figures/kd-v5-per-class.png) |
 
-## Verified Headline Results
+## What Actually Worked (and What Did Not)
 
-### 1. Cityscapes 384×768 `locked_eval` (500 imgs) · KITTI Zero-Shot (200 imgs) · INT8 Gate
+- **Multi-teacher probability-space blending**: Combining offline `EoMT-L + OneFormer-Swin-L` stride-4 predictions (`90.34%` val mIoU, `84.83%` safety) with online `SegFormer-B5` (`87.58%`) gave a clean supervision ceiling while staying under 16 GB host RAM.
+- **Presence-masked logit-standardized CWD + MGD + Lovasz**: Zeroing absent classes in channel-wise distillation and pairing with OHEM CE, Lovasz-Softmax at stride 4, boundary loss, and masked feature distillation raised `locked_eval` mIoU by `+2.48%p` (`95% CI [+1.77, +3.31]`, `p < 0.0001`).
+- **4-backbone Gate D audit**: `HGNetV2-B2` reached higher FP32 validation mIoU (`74.46%` at `512x1024`), but lost `-2.95%p` under static INT8 and ran `2.23x` slower (`49.7 ms`). Only `MobileNetV4-Medium` passed Gate D (`-0.76%p` drop, `1.71x` speedup, `22.3 ms` at `384x768`).
+- **Direct Mixed-Precision PTQ beat post-hoc QAT**: Fine-tuning the `WiSE-FT` weight-averaged checkpoint with pre-folded QAT drifted to `69.69%` (`-4.02%p`). Running Direct Mixed-Precision Static PTQ (`MinMax` on 64 mixed clean/adverse train frames, keeping stem and final head in FP32) preserved **`73.06%` mIoU** (`-0.65%p`) and **`65.42%` safety** (`-0.37%p`).
 
-| Model | Format | Params / Size | Locked mIoU | Safety-6 mIoU | KITTI Zero-Shot (Safety) | CPU p50 (4T) | INT8 Gate |
-|---|---|---:|---:|---:|---:|---:|:---:|
-| **Teacher `SegFormer-B5`** | PyTorch BF16 | 84.6M / 323.14 MiB | **74.83%** | **65.57%** | 67.94% (54.62%) | 1631.33 ms (0.61 FPS) | Teacher |
-| `MobileNetV4-Medium` Baseline (no KD) | PyTorch FP32 | 7.54M / 29.19 MiB | 67.15% | 55.88% | 49.09% (25.63%) | — | Baseline |
-| `MobileNetV4-Small` CWD+Feat | ONNX FP32 | 1.50M / 5.72 MiB | 61.95% | 51.80% | 45.97% (26.08%) | 16.77 ms (59.63 FPS) | — |
-| `MobileNetV4-Small` CWD+Feat | ONNX INT8 | 1.50M / 1.76 MiB | 61.43% | 51.42% | 46.44% (26.71%) | 15.85 ms (63.10 FPS) | Rejected (1.04× < 1.20×) |
-| `MobileNetV3-Large` CWD+Feat | ONNX FP32 | 3.30M / 12.59 MiB | 64.84% | 55.29% | — | 24.24 ms (41.25 FPS) | — |
-| `MobileNetV3-Large` CWD+Feat | ONNX INT8 | 3.30M / 3.68 MiB | 59.32% | 49.99% | — | 33.18 ms (30.14 FPS) | **Blocked (-6.46%p, 0.72×)** |
-| **`MobileNetV4-Medium` Clean KD (`v3-max`)** | ONNX FP32 | 7.54M / 28.71 MiB | **68.51%** | **58.23%** | — | 38.11 ms (26.24 FPS) | — |
-| **`MobileNetV4-Medium` Clean KD (`v3-max`)** | **ONNX INT8** | **7.54M / 7.90 MiB** | **67.95%** | **57.94%** | **51.32% (33.09%)** | **24.70 ms (40.49 FPS)** | **PASS (4/4 Checks)** |
-| **`MobileNetV4-Medium` Robust KD (`v4-final`)** | ONNX FP32 | 7.54M / 28.71 MiB | 67.35% | 58.14% | 50.04% (31.96%) | 40.28 ms (24.83 FPS) | — |
-| **`MobileNetV4-Medium` Robust KD (`v4-final`)** | **ONNX INT8** | **7.54M / 7.90 MiB** | **66.96%** | **57.32%** | 48.10% (30.49%) | **26.02 ms (38.44 FPS)** | **PASS (4/4 Checks)** |
+## Quick Verification
 
-![Accuracy-Latency Pareto Frontier](./assets/figures/kd-pareto-frontier.png)
-
-### 2. Asymmetric Robustness KD (`v4-final`) 4-Corruption Stress Test (200 Frames)
-
-| Model | Clean | Night Low-Light | Blur (r=2.0) | Fog Low-Contrast | Sensor Noise (σ=18) | Noise Safety-6 |
-|---|---:|---:|---:|---:|---:|---:|
-| Teacher `SegFormer-B5` (84.6M, 323 MiB) | 73.41% | 73.04% | 65.40% | 72.30% | 59.19% | 47.51% |
-| `MobileNetV4-Medium` Baseline (7.5M, FP32) | 65.25% | 63.44% | 55.80% | 56.89% | 23.46% | 18.45% |
-| `MobileNetV4-Medium` Clean INT8 (`v3-max`) | 67.40% | 64.14% | 58.45% | 59.76% | 13.75% | 10.10% |
-| **`MobileNetV4-Medium` Robust FP32 (`v4-final`)** | 67.19% | **66.07%** | **60.56%** | **66.98%** | **60.61%** *(+1.42%p vs Teacher)* | **48.00%** |
-| **`MobileNetV4-Medium` Robust INT8 (`v4-final`)** | 66.89% | 64.71% | 59.37% | **66.33%** | **59.59%** *(+0.40%p vs Teacher)* | **46.99%** |
-
-![Asymmetric Robustness KD Stress Test](./assets/figures/kd-robustness-breakthrough.png)
-
-![Noisy Road Scene Overlays](./assets/figures/kd-road-overlays-noise.png)
-
----
-
-## One-Shot Verification & Reproduction
-
-Instead of toy synthetic demos, verify the **published SHA-256 frozen ONNX FP32/INT8 models ([GitHub Release `v4.0-models`](https://github.com/Dongmyung378/Knowledge-Distillation/releases/tag/v4.0-models))** directly or retrain on an NVIDIA L4:
-
-1. **One-Shot Self-Contained Notebook (Recommended)**: Open [`notebooks/colab_enterprise_l4_one_shot.ipynb`](./notebooks/colab_enterprise_l4_one_shot.ipynb) in Colab or Jupyter and click **Run All**:
-   - `RUN_MODE = "verify_saved"` *(default, CPU/GPU 1–3 min)*: Verifies embedded `seg_kd` SHA-256 bundle → passes 12/12 unit tests → downloads & SHA-256-verifies all 4 frozen ONNX models → runs live 4-thread CPU latency benchmarks → *(optional)* runs live Cityscapes `locked_eval` & KITTI re-evaluation.
-   - `RUN_MODE = "reproduce_full"` *(NVIDIA L4 24GB)*: Downloads `Chris1/cityscapes` (`384×768`) + KITTI and retrains the complete `v3-max` + `v4-final` study end-to-end.
-2. **Local Terminal One-Shot Verification**:
+Verify the published `v5.0-models` ONNX artifacts (SHA-256 checksums and CPU latency) without downloading datasets or retraining:
 
 ```bash
-pip install -e ".[export]"
+pip install -r requirements-l4.txt
+python scripts/verify_release_models.py --release v5
 python -m unittest discover -s tests -v
-python scripts/verify_release_models.py --threads 4 --runs 20
 ```
 
-See [`docs/reproduction.md`](./docs/reproduction.md) for full artifact checksums and details.
-
----
+Published release files ([`v5.0-models`](https://github.com/Dongmyung378/Knowledge-Distillation/releases/tag/v5.0-models)):
+- `v5-mobilenetv4-medium-wiseft-int8.onnx` (`8.31 MiB`, `73.06%` locked mIoU, `40.8 ms` CPU 4T at `512x1024`)
+- `v5-mobilenetv4-medium-wiseft-webgpu-fp16.onnx` (`15.17 MiB`, WebGPU-ready FP16)
+- `v5-mobilenetv4-medium-wiseft-fp32.onnx` (`30.22 MiB`, `73.70%` locked mIoU)
+- `v5-hgnetv2-b2-int8.onnx` (`7.45 MiB`, Pareto runner-up reference)
 
 ## Repository Layout
 
-| Path | Description |
-|---|---|
-| [`seg_kd/`](./seg_kd/) | Core PyTorch & ONNX package (`taxonomy`, `data`, `models`, `losses`, `training`, `export`, `evaluation`, `benchmark`, `visualize`, `cli`) |
-| [`notebooks/colab_enterprise_l4_one_shot.ipynb`](./notebooks/colab_enterprise_l4_one_shot.ipynb) | Self-contained one-shot verification (`verify_saved`) & L4 reproduction (`reproduce_full`) notebook |
-| [`scripts/verify_release_models.py`](./scripts/verify_release_models.py) | SHA-256 freeze verification & live CPU ONNXRuntime benchmark script for `v4.0-models` |
-| [`scripts/run_l4_study.py`](./scripts/run_l4_study.py) | Resumable staged orchestrator (`teacher → ablation → pareto → export → freeze → eval → plots`) |
-| [`configs/l4-plan.json`](./configs/l4-plan.json) | Frozen L4 experimental plan (`SegFormer-B5` → `MobileNetV4`, 3-seed, Pareto, Asymmetric Robust KD, INT8 gate) |
-| [`reports/final-summary.json`](./reports/final-summary.json) | Canonical master JSON combining `v3-max` + `v4-final` metrics, freeze hashes, and INT8 gates |
-| [`docs/`](./docs/methodology-and-decisions.md) | Bilingual technical docs (`methodology-and-decisions`, `architecture`, `results`, `reproduction`) |
-| [`assets/figures/`](./assets/figures/) | Verified publication charts & bilingual hero SVGs |
-| [`tests/`](./tests/) | 12-test unit & integrity suite (automated via [GitHub Actions CI](./.github/workflows/tests.yml)) |
+```text
+seg_kd/              Core package (models, losses, teachers, augment_dg, qat, export, evaluation)
+configs/             L4 experiment protocol (l4-plan-v5.json)
+notebooks/           Clean reproducible L4 notebook (driving_seg_kd_l4.ipynb)
+scripts/             Release verifier, figure generator, notebook builder, study runner
+reports/             Frozen v3, v4, and v5 JSON reports (final-summary.json, reports/v5/)
+docs/                Bilingual EN and KO technical docs
+tests/               22 CPU unit and pipeline smoke tests
+```
 
----
+## License
 
-## Scope & Limitations
-
-1. **Resolution (`384×768`)**: Models are trained and evaluated at `384×768` for real-time 40 FPS CPU edge deployment; numbers are not directly comparable to full-resolution `1024×2048` multi-scale TTA Cityscapes leaderboard entries.
-2. **Synthetic vs. Real Adverse Weather**: The 4-corruption stress test evaluates deterministic corruptions on 200 `locked_eval` frames; real adverse-weather driving benchmarks (e.g., ACDC, Dark Zurich) remain future work.
-3. **Rare Large-Vehicle Trade-Off & Seed Coverage**: 3-seed paired verification covers the `1.50M` student (6/6 safety classes improved, rare `truck -7.32%p` / `bus -1.71%p` trade-off); `MobileNetV4-Medium` and the `384×768` 4-method ablation are single-seed (`seed=378`).
-4. **Two-Profile Deployment Choice**: Choose `v3-max Clean INT8` (`67.95%`, `40.49 FPS`) for clean-daylight peak mIoU or `v4-final Robust INT8` (`66.96%` clean / `59.59%` noise, `38.44 FPS`) when night, fog, and sensor-noise resilience are prioritized.
+Code is released under the MIT License. Pretrained backbone weights follow their respective MIT / Apache-2.0 licenses, and Cityscapes fine-tuned weights remain subject to Cityscapes non-commercial academic evaluation terms.

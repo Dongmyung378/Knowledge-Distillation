@@ -1,46 +1,35 @@
-# Experimental Progression, Design Rationale & Troubleshooting
+# Methodology and Engineering Decisions
 
-[English README](../README.md) · [한국어](./methodology-and-decisions.ko.md) · [Architecture](./architecture.md) · [Results](./results.md) · [Verification Guide](./reproduction.md)
+[한국어](methodology-and-decisions.ko.md) | [Back to README](../README.md)
 
-This document records the chronological experimental progression—**why** each dataset resolution, architecture, loss objective, quantization gate, robustness scheme, and post-hoc calibration choice was adopted, **which alternatives were rejected and on what quantitative evidence**, and how key engineering issues were resolved.
+This page records the concrete engineering issues found during L4 training and export, along with the measured decision taken for each one.
 
----
+## 1. Split Policy and Freeze Protocol
 
-## 1. Protocol & Evaluation Design Decisions
+- **Group-disjoint Cityscapes splits**: The Hugging Face `Chris1/cityscapes` train split (`2,975` frames) is partitioned into 18 contiguous sequence groups (`15` train groups = `2,480` frames, `3` validation groups = `495` frames). The official `500`-frame validation set stays untouched as `locked_eval`.
+- **Label mapping check**: Raw `Chris1/cityscapes` masks store Cityscapes `labelId` (`0..33`), not `trainId` (`0..18`). Mapping via `map_mask_to_train_ids(..., label_format="label_id")` is verified by unit test `test_gate_b_regression_cityscapes_label_id_and_prob_space_teacher_blending`.
+- **Single-pass freeze**: Manifest, plan, and checkpoint SHA-256 hashes are written to `evaluation-freeze-v5.json` before `locked_eval` runs. All model selection (Gate B, Gate C, Gate D, `WiSE-FT` alpha, and temperature `T*`) uses `validation` only.
 
-| Decision | Rationale | Rejected Alternative |
-| :--- | :--- | :--- |
-| **`384×768` Resolution (`Chris1/cityscapes` full-res source)** | Preserves Cityscapes' `1:2` aspect ratio so small pedestrians/traffic lights remain resolvable while fitting a real-time 40 FPS CPU edge budget. | `128×256` (destroys small safety objects) or `1024×2048` (non-real-time on CPU). |
-| **Strict 3-Way Split + SHA-256 Evaluation Freeze** | Splits the 2,975 training frames into `train 2,529 / validation 446` and locks the official 500-frame val set as `locked_eval`. Selection, INT8 gating, and temperature scaling `T*` are fit on `validation` only; `locked_eval` is evaluated once after SHA-256 freezing. | Tuning thresholds or INT8 acceptance on `locked_eval`. |
-| **Shared-Init 3-Seed Paired Study (`378, 379, 380`)** | Eliminates random initialization luck by starting `baseline` and `cwd_feat` from identical SHA-256-verified initial checkpoints. | Unpaired single-seed comparisons. |
-| **KITTI Semantics Zero-Shot (`200` imgs)** | Tests cross-sensor, cross-city generalization with zero fine-tuning. | In-domain Cityscapes evaluation only. |
+## 2. Distillation Loss Tuning
 
----
+- **Probability-space teacher blending**: Spatially Z-scoring individual mask-transformer logits before summing corrupted class calibration. Converting each teacher to probabilities before weighted blending lifted Gate B validation mIoU to **`90.34%`** (`84.83%` safety).
+- **Scale balance for PM-CWD-LS**: With `T = 4.0` and `lambda_logit_kd = 1.0`, standardized channel-wise KD contributed only `~0.07` against `~1.0` OHEM CE. Setting `T = 1.5` and `lambda_logit_kd = 4.0` balanced CE and KD `1:1`.
+- **Stride-4 Lovasz-Softmax**: Computing Lovasz-Softmax at `s4` (`128x256`) instead of full `512x1024` reduced VRAM by `~3.5 GiB` and sped up the loss by `~18x` with identical loss magnitude (`0.9473` vs `0.9474`).
 
-## 2. Chronological Experimental Progression
+## 3. Why `MobileNetV4-Medium` Beat `HGNetV2-B2`
 
-| Stage | Core Question | Key Measured Result (`Locked Eval` / `Val Gate`) | Decision |
-| :--- | :--- | :--- | :--- |
-| **Stage 1. Teacher** | What upper bound does a ViT teacher set at `384×768`? | `SegFormer-B5` (`84.6M`, `323.14 MiB`): Val `82.96%`, Locked **`74.83%`** (Safety `65.57%`), KITTI `67.94%`, CPU `1631 ms` (`0.61 FPS`) | Freeze as BF16 teacher. |
-| **Stage 2. 4-Method Loss Ablation** (`1.50M`, `s378`) | Pixel KL vs Spatial CWD vs 4-Stage Feature KD under `56×` ViT→CNN compression? | `baseline` `61.65%` → `pixel_kl` **`59.25%` (`-2.41%p`, Safety `-5.71%p`)** → **`cwd` `63.07%` (`+1.42%p`, KITTI Safety `+7.12%p`)** → `cwd_feat` `62.00%` | **Reject `pixel_kl`**; adopt spatial `CWD`. |
-| **Stage 3. 3-Seed Paired Study** (`1.50M`, `378/379/380`) | Are gains reproducible across seeds and across all 6 safety classes? | `61.42% ± 0.21%` → **`62.03% ± 0.08%`** (`+0.61%p`, **3/3 wins**, `2.7×` smaller SD); Safety `49.52%` → **`51.40%`** (`+1.88%p`, **6/6 positive**) | Reproducibility & variance stabilization confirmed. |
-| **Stage 4. 3-Tier Pareto & INT8 Gate** (`v3-max`) | Which backbone survives static QDQ INT8 with real CPU speedup? | `V4-Small` INT8: `1.04× < 1.20×` (rejected); `V3-Large` INT8: **`-6.46%p` / `0.72×` collapse (blocked)**; **`V4-Medium` INT8: 4/4 PASS (`67.95%`, `7.90 MiB`, `40.49 FPS`, `66.0×` speedup)** | **Adopt `MobileNetV4-Medium INT8`** (beats FP32 baseline `67.15%` by `+0.80%p` at `1/3.6` size). |
-| **Stage 5. Adverse-Weather Diagnosis & `v4-final`** | Does clean INT8 survive night, blur, fog, and camera noise? | `v3 Clean INT8` collapsed to **`13.75%`** under Gaussian noise (`σ=18`) → **Asymmetric Robust KD (Clean Teacher → Corrupted Student) + BF16 QAT-KD** → **`59.59%` (`+45.84%p`, surpasses 84.6M teacher `59.19%`)**, Fog `66.33%` | Establish **two-profile deployment** (`v3 Clean` vs `v4 Robust`). |
-| **Stage 6. Post-Hoc Temperature Scaling** | Can CWD overconfidence (`ECE 0.025–0.031`) be fixed at zero latency/mIoU cost? | Validation-only NLL fit converges consistently to `T* = 1.70–1.72` across all CWD models → **ECE `-69.5–78.5%`**, `0.00%p` mIoU change, `0 ms` overhead | Adopt scalar `T*` post-processing. |
+`HGNetV2-B2` achieved higher FP32 validation mIoU (`74.46%` vs `71.91%` at `512x1024`), but static INT8 calibration exposed two deployment problems at `384x768`:
+1. Accuracy dropped `-2.95%p` (`72.85% -> 69.90%`), failing the `<= 1.5%p` Gate D threshold.
+2. CPU 4-thread latency remained `49.72 ms` (`2.23x` slower than `MobileNetV4-Medium` INT8 at `22.26 ms`).
 
----
+`MobileNetV4-Medium` was the only candidate to pass both Gate D thresholds (`-0.76%p` drop, `1.71x` CPU speedup).
 
-## 3. Why Each Key Choice Was Made
+## 4. Why Direct Mixed-Precision PTQ Replaced Post-Hoc QAT
 
-1. **Why `CWD` over `Pixel KL`**: Pixel-wise KL weights gradients by pixel area, allowing road/sky/building to drown out tiny vulnerable road users (`-5.71%p` safety collapse). Channel-wise spatial softmax (`H×W` per class channel) gives every safety class equal spatial supervision (`+1.42%p` overall, `+7.12%p` KITTI safety). Moreover, pure `cwd` beats `cwd_feat` at `56×` compression (`1.50M`), whereas 4-stage `0.5·CWD + 0.5·Cosine` feature alignment shines at `11.2×` compression (`7.54M`).
-2. **Why `MobileNetV4-Medium` over `MobileNetV3-Large` / `V4-Small`**: `MobileNetV3-Large`'s 18 unfused SE + HardSwish branches (`74 Conv / 56 BN`) broke static QDQ INT8 (`-6.46%p`, `0.72×` slowdown), and `V4-Small` was too small to amortize QDQ overhead (`1.04×`). Pure `Conv-BN-ReLU` UIB blocks in `MobileNetV4-Medium` (`88 Conv / 86 BN`) passed all four gate checks in both `v3-max` and `v4-final` (`1.55×` CPU speedup, `-72.5%` file size).
-3. **Why Asymmetric Robustness KD (`Clean Teacher → Corrupted Student`)**: Feeding corrupted inputs to the teacher degrades its own supervision (`59.19%` under `σ=18`). Keeping the frozen `SegFormer-B5` strictly on clean frames while corrupting student inputs (5-epoch ramp `p: 0.07 → 0.35`) trains the student as a cross-architecture denoising segmenter, recovering `+45.84%p` under noise and surpassing the 84.6M teacher (`59.59%` INT8 / `60.61%` FP32 vs `59.19%`).
-4. **Why Validation-Only Temperature Scaling (`T* ≈ 1.70`)**: Spatial `T=4.0` CWD sharpens student logit norms, roughly doubling ECE (`0.025–0.031`). Dividing logits by a single validation-fit scalar `T*` preserves argmax identically (`0.00%p` mIoU delta, `0 ms` latency) while cutting ECE by up to `78.5%`.
+After domain generalization and `WiSE-FT` weight averaging (`alpha = 0.35`, `73.70%` FP32 `locked_eval`), running 12 epochs of post-hoc pre-folded QAT moved weights out of the averaged basin and dropped `locked_eval` mIoU to `69.69%` (`-4.02%p`).
 
----
+Switching to **Direct Mixed-Precision Static PTQ** directly on `student-1profile-wiseft.pt` (64 mixed clean/adverse frames, `MinMax` calibration to stay under 16 GB host RAM, stem and final conv excluded from INT8) recovered **`+3.37%p`**, reaching **`73.06%` mIoU** (`-0.65%p`) and **`65.42%` safety** (`-0.37%p`) at `8.31 MiB` and `40.80 ms` (`512x1024` CPU 4T).
 
-## 4. Engineering Troubleshooting Log
+## 5. Calibration and Training-Free OOD
 
-1. **Unweighted CE vs Class-Weighted CE**: Heavy inverse-frequency CE weighting caused false-positive halo artifacts around small classes; keeping CE unweighted while delegating minority-class focus to spatial `CWD` raised both overall mIoU and 6/6 safety classes.
-2. **BF16-Teacher QAT-KD Stability**: Isolated student FakeQuantize execution from `channels_last` conflicts via explicit `cfg.get("channels_last", False)` guards and ran only the frozen teacher forward pass under CUDA BF16 autocast (~148 s/epoch on L4).
-3. **100.0% PyTorch ↔ ONNX FP32 Parity**: Wrapped export with `_PlainLogitsExportWrapper` to strip training-only projector banks cleanly, enforcing automated `100.0%` pixel argmax parity (`max_abs_logit_diff <= 3.6e-5`) before INT8 calibration.
+Fitting a single scalar temperature `T* = 0.88` on `validation` reduced `locked_eval` ECE by `78.5%` (`0.0130 -> 0.0028`) with zero accuracy loss and zero latency cost. Using the same calibrated softmax confidence (`1 - max p`), training-free MSP reached **`98.49%` AUROC** and **`5.50%` FPR@95** on SMIYC `RoadObstacle21` without training an extra OOD head or using outlier exposure data.

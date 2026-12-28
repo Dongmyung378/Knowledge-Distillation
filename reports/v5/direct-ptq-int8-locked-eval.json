@@ -1,0 +1,151 @@
+{
+  "export": {
+    "schema_version": 2,
+    "source_checkpoint_sha256": "f998880d9761215723156f9a5ff29fee31454306689b3322a058613eed20999e",
+    "arch": "mobilenetv4_medium_in12k",
+    "parameter_count": 7937635,
+    "image_size": [
+      512,
+      1024
+    ],
+    "opset_version": 17,
+    "quantization_audit": {
+      "passed": true,
+      "strict_int8_clean": true,
+      "conv_count": 91,
+      "bn_count": 90,
+      "se_or_sigmoid_count": 0,
+      "layernorm_count": 0,
+      "hardswish_count": 0,
+      "violations": [],
+      "warnings": []
+    },
+    "fp32": {
+      "filename": "student-fp32.onnx",
+      "bytes": 31684809,
+      "sha256": "2493b8c8d3675fcb4bdf4fe3613d8c4a1a017710d3fd689b042c18f4fd3085b3",
+      "parity": {
+        "checked": true,
+        "max_abs_logit_diff": 9e-06,
+        "pixel_argmax_agreement": 1.0
+      }
+    },
+    "int8": {
+      "exported": true,
+      "filename": "student-int8.onnx",
+      "bytes": 8710726,
+      "sha256": "5b6da08c48c2448bcb68e1acd772452280576fb21a0207dd6013aedc1bdfc799",
+      "quant_format": "QDQ",
+      "per_channel": true,
+      "calibrate_method": "minmax",
+      "mixed_adverse_count": 16,
+      "excluded_sensitive_nodes": [
+        "/student/encoder/conv_stem/Conv",
+        "/student/decoder/fuse_head/fuse_head.2/Conv"
+      ],
+      "calibration_count": 64,
+      "calibration_manifest_sha256": "9323e1a43ad654b72cd5d7c00a6f551165caa518368ac7cc011d4395eaf2fe88"
+    },
+    "acceptance_policy": {
+      "max_miou_drop_pp": 1.0,
+      "max_safety_miou_drop_pp": 1.5,
+      "minimum_cpu_p50_speedup": 1.2,
+      "requires_smaller_file_than_fp32": true,
+      "selection_split": "validation"
+    }
+  },
+  "locked_eval": {
+    "schema_version": 2,
+    "split": "locked_eval",
+    "image_count": 500,
+    "miou": 0.730556,
+    "miou_percent": 73.056,
+    "safety_critical_classes": [
+      "traffic_light",
+      "traffic_sign",
+      "person",
+      "rider",
+      "motorcycle",
+      "bicycle"
+    ],
+    "safety_critical_miou": 0.654187,
+    "safety_critical_miou_percent": 65.419,
+    "pixel_accuracy": 0.950714,
+    "mean_class_accuracy": 0.833653,
+    "ece": 0.013636,
+    "valid_pixels": 229234043,
+    "present_classes": 19,
+    "per_class_iou": {
+      "road": 0.976447,
+      "sidewalk": 0.811507,
+      "building": 0.908545,
+      "wall": 0.529319,
+      "fence": 0.550237,
+      "pole": 0.53851,
+      "traffic_light": 0.604395,
+      "traffic_sign": 0.6991,
+      "vegetation": 0.910024,
+      "terrain": 0.614039,
+      "sky": 0.939449,
+      "person": 0.760318,
+      "rider": 0.571936,
+      "car": 0.930801,
+      "truck": 0.736666,
+      "bus": 0.82748,
+      "train": 0.682413,
+      "motorcycle": 0.577789,
+      "bicycle": 0.711582
+    },
+    "slices": {
+      "timeofday:daytime": {
+        "miou": 0.730556,
+        "safety_critical_miou": 0.654187,
+        "pixel_accuracy": 0.950714,
+        "valid_pixels": 229234043
+      },
+      "weather:clear": {
+        "miou": 0.730556,
+        "safety_critical_miou": 0.654187,
+        "pixel_accuracy": 0.950714,
+        "valid_pixels": 229234043
+      }
+    },
+    "runtime_backend": "onnxruntime:CPUExecutionProvider",
+    "model_sha256": "5b6da08c48c2448bcb68e1acd772452280576fb21a0207dd6013aedc1bdfc799",
+    "model_bytes": 8710726,
+    "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+    "image_size": [
+      512,
+      1024
+    ]
+  },
+  "benchmark": {
+    "schema_version": 2,
+    "backend": "onnxruntime:CPUExecutionProvider",
+    "device": "cpu",
+    "precision": "int8",
+    "threads": 4,
+    "host": "x86_64",
+    "platform": "Linux",
+    "model_filename": "student-int8.onnx",
+    "model_sha256": "5b6da08c48c2448bcb68e1acd772452280576fb21a0207dd6013aedc1bdfc799",
+    "model_bytes": 8710726,
+    "model_mib": 8.307,
+    "image_size": [
+      512,
+      1024
+    ],
+    "batch_size": 1,
+    "warmup": 4,
+    "runs": 15,
+    "latency_ms": {
+      "mean": 40.9936,
+      "p50": 40.8011,
+      "p95": 42.6347,
+      "min": 40.1078,
+      "max": 43.2919,
+      "fps_p50": 24.51,
+      "fps_mean": 24.39
+    }
+  }
+}

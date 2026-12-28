@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "dataset": "cityscapes_hf_group_disjoint",
+  "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+  "inventory_sha256": "b2bcd704841799af52061ce27c803a8c17ef9eb02268b7b132e94aba62e519e3",
+  "plan_sha256": "acee6c96e9ae70a77e11f9586875d2df860326c053a0fe8162aa2a859001b209",
+  "models": {
+    "flagship_v5_int8": {
+      "filename": "student-int8.onnx",
+      "bytes": 8754681,
+      "sha256": "ccc23ef8139417a31c67850939041579c0acb9ad1347fd8459b73b0f7d45533a"
+    },
+    "flagship_v5_pt": {
+      "filename": "student-1profile-wiseft.pt",
+      "bytes": 32206831,
+      "sha256": "f998880d9761215723156f9a5ff29fee31454306689b3322a058613eed20999e"
+    }
+  },
+  "note": "Frozen before locked_eval or zero_shot_eval inference.",
+  "freeze_sha256": "db7bd032a0a839c2251d0b7f1f1b44b8d05e4e11f906a9a058643de8e6c8ac60"
+}

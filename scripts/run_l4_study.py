@@ -25,6 +25,7 @@ from seg_kd.evaluation import create_evaluation_freeze, evaluate_artifact
 from seg_kd.export import assess_int8_acceptance, export_student_onnx
 from seg_kd.training import (
     create_shared_initial_student_weights,
+    finetune_student_qat,
     train_student,
     train_teacher,
     write_json,
@@ -210,29 +211,25 @@ def run_study(
         export_source_ckpt = deploy_student_ckpt
         if qat_epochs > 0:
             qat_dir = out / "qat" / f"seed-{deploy_seed}" / selected_method
-            if _load_existing_report(qat_dir, manifest["manifest_sha256"]) is None:
-                s_cfg = {
-                    **plan["main_student"],
-                    "image_size": list(image_size),
-                    "epochs": 1,
-                    "warmup_epochs": 0,
-                    "learning_rate": float(plan["main_student"]["learning_rate"]) * 0.2,
-                    "qat_epochs": qat_epochs,
-                }
-                train_student(
+            qat_ckpt = qat_dir / "student-qat.pt"
+            if not qat_ckpt.is_file():
+                # Fixed v5 QAT flow: fine-tune directly from converged deploy_student_ckpt
+                # without running a destructive 1-epoch fresh train_student reset!
+                finetune_student_qat(
+                    checkpoint_path=deploy_student_ckpt,
                     dataset_root=dataset_root,
                     manifest=manifest,
                     output_dir=qat_dir,
-                    arch=main_arch,
+                    teacher_path=teacher_ckpt if selected_method != "baseline" else None,
                     method=selected_method,
                     seed=deploy_seed,
-                    teacher_path=teacher_ckpt,
-                    initial_weights_path=deploy_student_ckpt,
-                    config=s_cfg,
+                    config={
+                        **plan["main_student"],
+                        "image_size": list(image_size),
+                        "qat_epochs": qat_epochs,
+                    },
                     device_spec=device,
-                    overwrite=True,
                 )
-            qat_ckpt = qat_dir / "student-qat.pt"
             if qat_ckpt.is_file():
                 export_source_ckpt = qat_ckpt
 

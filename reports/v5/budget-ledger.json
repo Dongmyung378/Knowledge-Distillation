@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "profile_name": "colab_seoul_96h",
+  "krw_per_hour": 1420.0,
+  "max_budget_krw": 140000.0,
+  "entries": [
+    {
+      "phase": "phase_b_teachers",
+      "seconds": 8087.88,
+      "hours": 2.246632,
+      "krw": 3190.22,
+      "timestamp_epoch": 1798256871,
+      "note": ""
+    },
+    {
+      "phase": "phase_b_teachers",
+      "seconds": 8126.62,
+      "hours": 2.257394,
+      "krw": 3205.5,
+      "timestamp_epoch": 1798266754,
+      "note": ""
+    },
+    {
+      "phase": "phase_c_ablation",
+      "seconds": 16016.07,
+      "hours": 4.448909,
+      "krw": 6317.45,
+      "timestamp_epoch": 1798317193,
+      "note": ""
+    },
+    {
+      "phase": "phase_d_pareto",
+      "seconds": 29339.33,
+      "hours": 8.149814,
+      "krw": 11572.74,
+      "timestamp_epoch": 1798381069,
+      "note": ""
+    },
+    {
+      "phase": "phase_e_dg_1profile",
+      "seconds": 17830.88,
+      "hours": 4.953023,
+      "krw": 7033.29,
+      "timestamp_epoch": 1798398900,
+      "note": ""
+    },
+    {
+      "phase": "phase_f_qat_trt_ood",
+      "seconds": 5230.14,
+      "hours": 1.452816,
+      "krw": 2063.0,
+      "timestamp_epoch": 1798404130,
+      "note": ""
+    },
+    {
+      "phase": "phase_g_seed_379",
+      "seconds": 17404.6,
+      "hours": 4.83461,
+      "krw": 6865.15,
+      "timestamp_epoch": 1798421534,
+      "note": ""
+    },
+    {
+      "phase": "phase_g_seed_380",
+      "seconds": 17268.53,
+      "hours": 4.796814,
+      "krw": 6811.48,
+      "timestamp_epoch": 1798438803,
+      "note": ""
+    },
+    {
+      "phase": "phase_g_final_eval",
+      "seconds": 1624.75,
+      "hours": 0.45132,
+      "krw": 640.87,
+      "timestamp_epoch": 1798440428,
+      "note": ""
+    }
+  ],
+  "total_hours": 33.5913,
+  "total_krw": 47699.69,
+  "remaining_krw": 92300.31
+}

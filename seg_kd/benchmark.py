@@ -180,3 +180,87 @@ def _benchmark_onnx(
         "runs": int(runs),
         "latency_ms": _summarize_timings(timings_ms),
     }
+
+
+def parse_trt_layer_info(layer_info_json: str | Path) -> dict[str, Any]:
+    """Parse TensorRT ``--exportLayerInfo`` JSON (TREx audit) for INT8 fusion & Reformat overhead."""
+    import json
+
+    raw = json.loads(Path(layer_info_json).read_text(encoding="utf-8"))
+    layers = raw.get("Layers", raw) if isinstance(raw, dict) else raw
+    if not isinstance(layers, list):
+        return {"total_layers": 0, "int8_layers": 0, "reformat_layers": 0, "reformat_ratio_pct": 0.0}
+    total = len(layers)
+    int8_cnt = 0
+    reformat_cnt = 0
+    for layer in layers:
+        ltype = str(layer.get("LayerType", "")).lower()
+        prec = str(layer.get("Precision", "")).upper()
+        if "reformat" in ltype:
+            reformat_cnt += 1
+        if "INT8" in prec:
+            int8_cnt += 1
+    return {
+        "total_layers": total,
+        "int8_layers": int8_cnt,
+        "int8_layer_pct": round(100.0 * int8_cnt / max(1, total), 2),
+        "reformat_layers": reformat_cnt,
+        "reformat_ratio_pct": round(100.0 * reformat_cnt / max(1, total), 2),
+    }
+
+
+def benchmark_tensorrt_strongly_typed(
+    onnx_path: str | Path,
+    output_dir: str | Path,
+    *,
+    image_size: tuple[int, int] = (512, 1024),
+    warmup_ms: int = 1000,
+    iterations: int = 200,
+    use_cuda_graph: bool = True,
+) -> dict[str, Any]:
+    """Build and benchmark a TensorRT 10+ --stronglyTyped engine from explicit QDQ ONNX via trtexec."""
+    import re
+    import shutil
+    import subprocess
+
+    trtexec = shutil.which("trtexec")
+    if trtexec is None:
+        return {"available": False, "reason": "trtexec not found on PATH"}
+
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    layer_json = out / "trt-layer-info.json"
+    engine_path = out / "student-trt10.engine"
+    h, w = int(image_size[0]), int(image_size[1])
+    cmd = [
+        trtexec,
+        f"--onnx={Path(onnx_path)}",
+        "--stronglyTyped",
+        f"--shapes=image:1x3x{h}x{w}",
+        f"--warmUp={int(warmup_ms)}",
+        f"--iterations={int(iterations)}",
+        f"--exportLayerInfo={layer_json}",
+        f"--saveEngine={engine_path}",
+    ]
+    if use_cuda_graph:
+        cmd.append("--useCudaGraph")
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        return {"available": True, "succeeded": False, "stderr": proc.stderr[-1500:]}
+
+    m_med = re.search(r"GPU Compute Time:.*?median = ([0-9.]+) ms", proc.stdout)
+    m_mean = re.search(r"GPU Compute Time:.*?mean = ([0-9.]+) ms", proc.stdout)
+    p50_ms = float(m_med.group(1)) if m_med else None
+    mean_ms = float(m_mean.group(1)) if m_mean else None
+    trex = parse_trt_layer_info(layer_json) if layer_json.is_file() else {}
+    return {
+        "available": True,
+        "succeeded": True,
+        "strongly_typed": True,
+        "cuda_graph": use_cuda_graph,
+        "image_size": [h, w],
+        "p50_ms": p50_ms,
+        "mean_ms": mean_ms,
+        "fps_p50": round(1000.0 / p50_ms, 2) if p50_ms and p50_ms > 0 else None,
+        "trex": trex,
+    }

@@ -97,6 +97,65 @@ class SegmentationMeter:
             self.bin_correct += np.bincount(bin_idx, weights=v_corr, minlength=self.ece_bins)
             self.bin_conf_sum += np.bincount(bin_idx, weights=v_conf, minlength=self.ece_bins)
 
+    @torch.no_grad()
+    def update_gpu(
+        self,
+        logits: torch.Tensor,
+        targets: torch.Tensor,
+        *,
+        weathers: list[str] | None = None,
+        timeofdays: list[str] | None = None,
+        track_per_image_cm: list[np.ndarray] | None = None,
+    ) -> None:
+        """GPU-accelerated confusion & ECE update via torch.bincount (eliminates CPU sync bottleneck)."""
+        logits_t = logits.detach().float()
+        targets_t = targets.detach().to(device=logits_t.device, dtype=torch.long)
+        if logits_t.shape[-2:] != targets_t.shape[-2:]:
+            logits_t = F.interpolate(logits_t, size=targets_t.shape[-2:], mode="bilinear", align_corners=False)
+
+        probs = F.softmax(logits_t, dim=1)
+        conf, preds = probs.max(dim=1)
+        valid = (targets_t != self.ignore_index) & (targets_t >= 0) & (targets_t < self.num_classes)
+
+        batch_size = int(targets_t.shape[0])
+        self.image_count += batch_size
+
+        if bool(valid.any()):
+            idx = targets_t[valid] * self.num_classes + preds[valid]
+            cm_gpu = torch.bincount(idx, minlength=self.num_classes * self.num_classes).reshape(
+                self.num_classes, self.num_classes
+            )
+            self.confusion += cm_gpu.cpu().numpy().astype(np.int64)
+
+            v_conf = conf[valid].clamp(0.0, 1.0)
+            v_corr = (preds[valid] == targets_t[valid]).float()
+            bin_idx = torch.clamp((v_conf * self.ece_bins).long(), max=self.ece_bins - 1)
+            self.bin_counts += torch.bincount(bin_idx, minlength=self.ece_bins).cpu().numpy().astype(np.int64)
+            self.bin_correct += torch.bincount(bin_idx, weights=v_corr, minlength=self.ece_bins).cpu().numpy().astype(np.float64)
+            self.bin_conf_sum += torch.bincount(bin_idx, weights=v_conf, minlength=self.ece_bins).cpu().numpy().astype(np.float64)
+
+        need_per_image = (weathers is not None) or (timeofdays is not None) or (track_per_image_cm is not None)
+        if need_per_image:
+            for i in range(batch_size):
+                vi = valid[i]
+                if bool(vi.any()):
+                    idx_i = targets_t[i][vi] * self.num_classes + preds[i][vi]
+                    cm_i = (
+                        torch.bincount(idx_i, minlength=self.num_classes * self.num_classes)
+                        .reshape(self.num_classes, self.num_classes)
+                        .cpu()
+                        .numpy()
+                        .astype(np.int64)
+                    )
+                else:
+                    cm_i = np.zeros((self.num_classes, self.num_classes), dtype=np.int64)
+                if track_per_image_cm is not None:
+                    track_per_image_cm.append(cm_i)
+                if timeofdays is not None:
+                    self.slice_confusions[f"timeofday:{timeofdays[i]}"] += cm_i
+                if weathers is not None:
+                    self.slice_confusions[f"weather:{weathers[i]}"] += cm_i
+
     @staticmethod
     def _metrics_from_cm(cm: np.ndarray) -> dict[str, Any]:
         tp = np.diag(cm).astype(np.float64)
@@ -186,22 +245,28 @@ def evaluate_pytorch_model(
     split: str = "validation",
     use_amp: bool = False,
     amp_dtype: torch.dtype = torch.bfloat16,
+    return_per_image_cms: bool = False,
 ) -> dict[str, Any]:
     model.eval()
     meter = SegmentationMeter()
+    per_image_cms: list[np.ndarray] | None = [] if return_per_image_cms else None
     for batch in dataloader:
         images = batch["image"].to(device, non_blocking=True)
         masks = batch["mask"]
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
             out = model(images, return_features=False) if _supports_return_features(model) else model(images)
         logits = out["logits"] if isinstance(out, dict) else out
-        meter.update(
+        meter.update_gpu(
             logits,
             masks,
             weathers=list(batch["weather"]),
             timeofdays=list(batch["timeofday"]),
+            track_per_image_cm=per_image_cms,
         )
-    return meter.compute(split=split)
+    res = meter.compute(split=split)
+    if return_per_image_cms and per_image_cms is not None:
+        res["per_image_confusions"] = per_image_cms
+    return res
 
 
 def _supports_return_features(model: torch.nn.Module) -> bool:
@@ -655,3 +720,470 @@ def evaluate_robustness_stress_test(
             "safety_critical_miou": mres["safety_critical_miou"],
         }
     return results
+
+
+def paired_bootstrap_miou_ci(
+    cms_a: list[np.ndarray],
+    cms_b: list[np.ndarray],
+    *,
+    num_resamples: int = 10000,
+    seed: int = 378,
+    alpha: float = 0.05,
+) -> dict[str, Any]:
+    """Exact paired bootstrap 95% CI for delta mIoU (B - A) via per-image confusion matrices."""
+    if len(cms_a) != len(cms_b) or not cms_a:
+        raise ValueError("cms_a and cms_b must be non-empty lists of identical length")
+    arr_a = np.stack([np.asarray(c, dtype=np.int64) for c in cms_a], axis=0)  # [N, C, C]
+    arr_b = np.stack([np.asarray(c, dtype=np.int64) for c in cms_b], axis=0)
+    n_imgs = arr_a.shape[0]
+    rng = np.random.default_rng(seed)
+
+    def _cm_miou(cm: np.ndarray) -> float:
+        tp = np.diag(cm).astype(np.float64)
+        union = cm.sum(axis=1).astype(np.float64) + cm.sum(axis=0).astype(np.float64) - tp
+        valid = union > 0
+        return float(np.mean(tp[valid] / union[valid])) if np.any(valid) else 0.0
+
+    obs_a = _cm_miou(arr_a.sum(axis=0))
+    obs_b = _cm_miou(arr_b.sum(axis=0))
+    obs_diff_pp = (obs_b - obs_a) * 100.0
+
+    deltas = np.empty(int(num_resamples), dtype=np.float64)
+    batch_chunk = 500
+    for start in range(0, int(num_resamples), batch_chunk):
+        end = min(int(num_resamples), start + batch_chunk)
+        k = end - start
+        idx = rng.integers(0, n_imgs, size=(k, n_imgs))
+        # Vectorized confusion-matrix summation via integer weights
+        counts = np.zeros((k, n_imgs), dtype=np.int64)
+        for r in range(k):
+            counts[r] = np.bincount(idx[r], minlength=n_imgs)
+        sum_a = np.tensordot(counts, arr_a, axes=([1], [0]))  # [k, C, C]
+        sum_b = np.tensordot(counts, arr_b, axes=([1], [0]))
+        for r in range(k):
+            deltas[start + r] = (_cm_miou(sum_b[r]) - _cm_miou(sum_a[r])) * 100.0
+
+    lo = float(np.quantile(deltas, alpha / 2.0))
+    hi = float(np.quantile(deltas, 1.0 - alpha / 2.0))
+    p_value_two_sided = float(2.0 * min(np.mean(deltas <= 0.0), np.mean(deltas >= 0.0)))
+    return {
+        "n_images": int(n_imgs),
+        "num_resamples": int(num_resamples),
+        "miou_a_pct": round(obs_a * 100.0, 4),
+        "miou_b_pct": round(obs_b * 100.0, 4),
+        "delta_pp": round(obs_diff_pp, 4),
+        "ci_low_pp": round(lo, 4),
+        "ci_high_pp": round(hi, 4),
+        "p_value_two_sided": round(min(1.0, p_value_two_sided), 6),
+        "significant_at_alpha": bool(lo > 0.0 or hi < 0.0),
+    }
+
+
+@torch.no_grad()
+def fit_sml_statistics(
+    model: torch.nn.Module,
+    val_loader,
+    *,
+    device: torch.device,
+    num_classes: int = NUM_CLASSES,
+    use_amp: bool = False,
+    amp_dtype: torch.dtype = torch.bfloat16,
+) -> dict[str, list[float]]:
+    """Fit Standardized Max Logit (SML, Jung et al. ICCV 2021) per-class (mean, std) on validation."""
+    model.eval()
+    count = torch.zeros(num_classes, dtype=torch.float64)
+    sum_v = torch.zeros(num_classes, dtype=torch.float64)
+    sum_sq = torch.zeros(num_classes, dtype=torch.float64)
+
+    for batch in val_loader:
+        images = batch["image"].to(device, non_blocking=True)
+        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
+            out = model(images, return_features=False) if _supports_return_features(model) else model(images)
+        logits = (out["logits"] if isinstance(out, dict) else out).float()
+        max_l, preds = logits.max(dim=1)
+        max_l_cpu = max_l.cpu().double()
+        preds_cpu = preds.cpu()
+        for c in range(num_classes):
+            m = preds_cpu == c
+            n_c = int(m.sum().item())
+            if n_c > 0:
+                vals = max_l_cpu[m]
+                count[c] += n_c
+                sum_v[c] += float(vals.sum().item())
+                sum_sq[c] += float((vals * vals).sum().item())
+
+    means = []
+    stds = []
+    for c in range(num_classes):
+        if count[c] > 1:
+            mu = float(sum_v[c] / count[c])
+            var = max(float(sum_sq[c] / count[c] - mu * mu), 1e-6)
+            means.append(round(mu, 6))
+            stds.append(round(float(np.sqrt(var)), 6))
+        else:
+            means.append(0.0)
+            stds.append(1.0)
+    return {"class_mean": means, "class_std": stds}
+
+
+def compute_ood_anomaly_score(
+    logits: torch.Tensor,
+    *,
+    method: str = "sml",
+    sml_stats: Mapping[str, list[float]] | None = None,
+    temperature: float = 1.0,
+) -> torch.Tensor:
+    """Compute pixel-wise OOD anomaly score (higher = more anomalous) for a logits tensor [B, C, H, W]."""
+    x = logits.float()
+    if method == "msp":
+        probs = F.softmax(x / max(float(temperature), 1e-6), dim=1)
+        return 1.0 - probs.max(dim=1).values
+    if method == "max_logit":
+        return -x.max(dim=1).values
+    if method == "energy":
+        t = max(float(temperature), 1e-6)
+        return -t * torch.logsumexp(x / t, dim=1)
+    if method == "sml":
+        if sml_stats is None:
+            raise ValueError("method='sml' requires validation-fitted sml_stats")
+        max_l, preds = x.max(dim=1)
+        mu = torch.tensor(sml_stats["class_mean"], device=x.device, dtype=torch.float32)[preds]
+        sigma = torch.tensor(sml_stats["class_std"], device=x.device, dtype=torch.float32)[preds].clamp(min=1e-4)
+        return -((max_l - mu) / sigma)
+    raise ValueError(f"Unknown OOD scoring method: {method!r}")
+
+
+def compute_ood_binary_metrics(
+    anomaly_scores: np.ndarray,
+    ood_labels: np.ndarray,
+    *,
+    max_samples: int = 2_000_000,
+    seed: int = 378,
+) -> dict[str, float]:
+    """Compute pixel-level OOD AUROC, AP (AUPRC), and FPR@95TPR without external sklearn dependency."""
+    valid = (ood_labels == 0) | (ood_labels == 1)
+    scores = anomaly_scores[valid].astype(np.float64)
+    labels = ood_labels[valid].astype(np.int8)
+    if scores.size == 0 or labels.sum() == 0 or labels.sum() == labels.size:
+        return {"auroc": 0.0, "ap": 0.0, "fpr95": 1.0, "pixels_evaluated": int(scores.size)}
+
+    if scores.size > max_samples:
+        rng = np.random.default_rng(seed)
+        idx = rng.choice(scores.size, size=max_samples, replace=False)
+        scores = scores[idx]
+        labels = labels[idx]
+
+    order = np.argsort(-scores, kind="mergesort")
+    y_sorted = labels[order]
+    n_pos = float(y_sorted.sum())
+    n_neg = float(y_sorted.size - n_pos)
+    tp = np.cumsum(y_sorted, dtype=np.float64)
+    fp = np.cumsum(1 - y_sorted, dtype=np.float64)
+    tpr = tp / n_pos
+    fpr = fp / n_neg
+
+    auroc = float(np.trapezoid(tpr, fpr)) if hasattr(np, "trapezoid") else float(np.trapz(tpr, fpr))
+    precision = tp / np.maximum(tp + fp, 1.0)
+    pos_mask = y_sorted == 1
+    ap = float(precision[pos_mask].sum() / n_pos)
+
+    idx_95 = int(np.searchsorted(tpr, 0.95, side="left"))
+    fpr95 = float(fpr[min(idx_95, fpr.size - 1)])
+    return {
+        "auroc": round(auroc, 6),
+        "ap": round(ap, 6),
+        "fpr95": round(fpr95, 6),
+        "pixels_evaluated": int(scores.size),
+    }
+
+
+def compute_aurc(confidences: np.ndarray, correct: np.ndarray, *, max_samples: int = 1_000_000, seed: int = 378) -> float:
+    """Compute Area Under Risk-Coverage curve (AURC; lower = better selective prediction)."""
+    c = confidences.reshape(-1).astype(np.float64)
+    y = correct.reshape(-1).astype(np.float64)
+    if c.size == 0:
+        return 0.0
+    if c.size > max_samples:
+        rng = np.random.default_rng(seed)
+        idx = rng.choice(c.size, size=max_samples, replace=False)
+        c = c[idx]
+        y = y[idx]
+    order = np.argsort(-c, kind="mergesort")
+    errors = 1.0 - y[order]
+    cum_risk = np.cumsum(errors) / np.arange(1, errors.size + 1, dtype=np.float64)
+    return round(float(cum_risk.mean()), 6)
+
+
+@torch.no_grad()
+def evaluate_ood_hf_suite(
+    model_or_path: Any,
+    sml_stats: Mapping[str, list[float]],
+    *,
+    temperature: float = 1.0,
+    hf_dataset_id: str = "kumuji/roadanomaly21_roadobstacle21",
+    local_pairs: Mapping[str, list[tuple[np.ndarray, np.ndarray]]] | None = None,
+    image_size: tuple[int, int] = (512, 1024),
+    device_spec: str = "auto",
+    output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Evaluate 4 training-free OOD anomaly detectors (MSP, MaxLogit, Energy, SML) on SMIYC splits.
+
+    Mask convention for ``kumuji/roadanomaly21_roadobstacle21``:
+    ``0 = inlier``, ``1 = anomaly/obstacle``, ``255 = void/ignore``.
+    """
+    from PIL import Image
+    from torchvision.transforms import functional as TF
+
+    from .taxonomy import IMAGENET_MEAN, IMAGENET_STD
+
+    device = torch.device(device_spec if device_spec != "auto" else ("cuda" if torch.cuda.is_available() else "cpu"))
+    if isinstance(model_or_path, (str, Path)):
+        model, _ = load_model_checkpoint(model_or_path, map_location=device)
+    else:
+        model = model_or_path
+    model = model.to(device).eval()
+
+    h, w = int(image_size[0]), int(image_size[1])
+    splits_data: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
+    if local_pairs is not None:
+        splits_data = {k: list(v) for k, v in local_pairs.items()}
+    else:
+        from huggingface_hub import snapshot_download
+
+        snap_dir = Path(
+            snapshot_download(
+                repo_id=hf_dataset_id,
+                repo_type="dataset",
+                allow_patterns=[
+                    "RoadAnomaly21/images/validation*",
+                    "RoadAnomaly21/labels_masks/*_labels_semantic.png",
+                    "RoadObstacle21/images/validation*",
+                    "RoadObstacle21/labels_masks/*_labels_semantic.png",
+                ],
+            )
+        )
+        for track in ("RoadAnomaly21", "RoadObstacle21"):
+            img_dir = snap_dir / track / "images"
+            msk_dir = snap_dir / track / "labels_masks"
+            if not img_dir.is_dir() or not msk_dir.is_dir():
+                continue
+            img_by_stem = {p.stem: p for p in sorted(img_dir.iterdir()) if p.is_file()}
+            pairs: list[tuple[np.ndarray, np.ndarray]] = []
+            for m_path in sorted(msk_dir.glob("*_labels_semantic.png")):
+                if "color" in m_path.name.lower():
+                    continue
+                stem = m_path.name[: -len("_labels_semantic.png")]
+                i_path = img_by_stem.get(stem)
+                if i_path is None:
+                    continue
+                with Image.open(i_path) as im:
+                    im_np = np.asarray(im.convert("RGB").resize((w, h), Image.Resampling.BILINEAR), dtype=np.uint8)
+                with Image.open(m_path) as mk:
+                    mk_np = np.asarray(mk.resize((w, h), Image.Resampling.NEAREST), dtype=np.int32)
+                if mk_np.ndim == 3:
+                    mk_np = mk_np[..., 0]
+                pairs.append((im_np, mk_np))
+            if pairs:
+                splits_data[track] = pairs
+
+    methods = ("msp", "max_logit", "energy", "sml")
+    report: dict[str, Any] = {
+        "schema_version": 1,
+        "dataset": hf_dataset_id if local_pairs is None else "local_ood_pairs",
+        "temperature": float(temperature),
+        "image_size": [h, w],
+        "splits": {},
+    }
+    for sp_name, pairs in splits_data.items():
+        all_labels: list[np.ndarray] = []
+        method_scores: dict[str, list[np.ndarray]] = {m: [] for m in methods}
+        for im_np, mk_np in pairs:
+            x = TF.normalize(TF.to_tensor(Image.fromarray(im_np)), mean=IMAGENET_MEAN, std=IMAGENET_STD).unsqueeze(0).to(device)
+            out = model(x, return_features=False) if _supports_return_features(model) else model(x)
+            logits = (out["logits"] if isinstance(out, dict) else out).float()
+            if logits.shape[-2:] != (h, w):
+                logits = F.interpolate(logits, size=(h, w), mode="bilinear", align_corners=False)
+            all_labels.append(mk_np.reshape(-1))
+            for m in methods:
+                sc = compute_ood_anomaly_score(
+                    logits, method=m, sml_stats=sml_stats if m == "sml" else None, temperature=temperature
+                )
+                method_scores[m].append(sc.squeeze(0).cpu().numpy().reshape(-1))
+        if not all_labels:
+            continue
+        labels_cat = np.concatenate(all_labels, axis=0)
+        sp_metrics: dict[str, Any] = {"frames": len(pairs)}
+        for m in methods:
+            sc_cat = np.concatenate(method_scores[m], axis=0)
+            sp_metrics[m] = compute_ood_binary_metrics(sc_cat, labels_cat)
+        report["splits"][sp_name] = sp_metrics
+
+    if output_path is not None:
+        dest = Path(output_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return report
+
+
+def generate_v5_portfolio_charts(
+    summary_data: Mapping[str, Any],
+    output_dir: str | Path,
+) -> list[str]:
+    """Generate Forest Green (#2B4C27) editorial portfolio charts with zero middle dots."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from cycler import cycler
+
+    # Exact KD main color palette matching Portfolio-Cloudflare/source/scripts/project_chart_theme.py
+    pal = {
+        "primary": "#2B4C27",
+        "primary_dark": "#1B3318",
+        "secondary": "#4F7749",
+        "canvas": "#F4F7F2",
+        "surface": "#FFFFFF",
+        "border": "#D5E0D0",
+        "ink": "#182218",
+        "muted": "#4D5C4C",
+        "highlight_bg": "#E3EFE0",
+        "series": ["#2B4C27", "#4F7749", "#64748B", "#B45309"],
+    }
+    plt.rcParams.update(
+        {
+            "figure.facecolor": pal["canvas"],
+            "axes.facecolor": pal["surface"],
+            "axes.edgecolor": pal["border"],
+            "axes.labelcolor": pal["ink"],
+            "axes.titlecolor": pal["ink"],
+            "axes.titleweight": "bold",
+            "axes.grid": True,
+            "axes.axisbelow": True,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "axes.prop_cycle": cycler(color=pal["series"]),
+            "grid.color": pal["border"],
+            "grid.alpha": 0.65,
+            "xtick.color": pal["muted"],
+            "ytick.color": pal["muted"],
+            "text.color": pal["ink"],
+            "savefig.facecolor": pal["canvas"],
+        }
+    )
+
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+
+    # 1. Pareto Frontier (Latency vs mIoU)
+    pareto = summary_data.get("pareto_candidates", [])
+    if pareto:
+        fig, ax = plt.subplots(figsize=(8.6, 5.2), dpi=220)
+        xs_fp32 = [float(c.get("fp32_cpu_ms", 0.0)) for c in pareto]
+        ys_fp32 = [float(c.get("fp32_miou_pct", 0.0)) for c in pareto]
+        xs_int8 = [float(c.get("int8_cpu_ms", 0.0)) for c in pareto]
+        ys_int8 = [float(c.get("int8_miou_pct", 0.0)) for c in pareto]
+        ax.scatter(xs_fp32, ys_fp32, s=85, color=pal["series"][2], label="FP32 ONNX", zorder=3)
+        ax.scatter(xs_int8, ys_int8, s=110, color=pal["primary"], marker="D", label="Mixed INT8 ONNX", zorder=4)
+        for c in pareto:
+            ax.annotate(
+                "",
+                xy=(float(c.get("int8_cpu_ms", 0.0)), float(c.get("int8_miou_pct", 0.0))),
+                xytext=(float(c.get("fp32_cpu_ms", 0.0)), float(c.get("fp32_miou_pct", 0.0))),
+                arrowprops={"arrowstyle": "->", "color": pal["secondary"], "lw": 1.2, "alpha": 0.7},
+            )
+            ax.annotate(
+                str(c.get("arch", "")),
+                (float(c.get("int8_cpu_ms", 0.0)), float(c.get("int8_miou_pct", 0.0))),
+                textcoords="offset points",
+                xytext=(6, 6),
+                fontsize=8.5,
+                color=pal["ink"],
+            )
+        ax.set_xlabel("CPU Latency (ms, lower is faster)")
+        ax.set_ylabel("Cityscapes Validation mIoU (%)")
+        ax.set_title("Edge CNN Architecture Pareto Frontier (FP32 vs Mixed INT8)")
+        ax.legend(frameon=True, facecolor=pal["surface"], edgecolor=pal["border"])
+        p1 = out / "kd_v5_pareto_frontier.png"
+        fig.tight_layout()
+        fig.savefig(p1)
+        plt.close(fig)
+        saved.append(str(p1.resolve()))
+
+    # 2. Ablation & Robustness (Seen-4 vs Unseen-11 vs BDD100K)
+    ablation = summary_data.get("ablation_bars", [])
+    robust = summary_data.get("robustness_bars", [])
+    if ablation or robust:
+        fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.8), dpi=220)
+        if ablation:
+            labels = [str(a["label"]) for a in ablation]
+            vals = [float(a["miou_pct"]) for a in ablation]
+            colors = [pal["primary"] if i == len(vals) - 1 else pal["secondary"] for i in range(len(vals))]
+            bars = axes[0].bar(range(len(labels)), vals, color=colors, width=0.58)
+            axes[0].set_xticks(range(len(labels)))
+            axes[0].set_xticklabels(labels, rotation=18, ha="right", fontsize=8.5)
+            axes[0].set_ylabel("mIoU (%)")
+            axes[0].set_title("Distillation Method Progression (Locked Eval)")
+            for b_bar, v in zip(bars, vals):
+                axes[0].text(b_bar.get_x() + b_bar.get_width() / 2.0, v + 0.4, f"{v:.2f}%", ha="center", va="bottom", fontsize=8.5)
+        else:
+            axes[0].axis("off")
+
+        if robust:
+            r_labels = [str(r["label"]) for r in robust]
+            r_vals = [float(r["miou_pct"]) for r in robust]
+            r_colors = [pal["series"][i % len(pal["series"])] for i in range(len(r_vals))]
+            bars2 = axes[1].bar(range(len(r_labels)), r_vals, color=r_colors, width=0.55)
+            axes[1].set_xticks(range(len(r_labels)))
+            axes[1].set_xticklabels(r_labels, rotation=18, ha="right", fontsize=8.5)
+            axes[1].set_ylabel("mIoU (%)")
+            axes[1].set_title("Domain Generalization (Seen-4 vs Unseen-11 vs BDD100K)")
+            for b_bar, v in zip(bars2, r_vals):
+                axes[1].text(b_bar.get_x() + b_bar.get_width() / 2.0, v + 0.4, f"{v:.2f}%", ha="center", va="bottom", fontsize=8.5)
+        else:
+            axes[1].axis("off")
+
+        p2 = out / "kd_v5_ablation_and_robustness.png"
+        fig.tight_layout()
+        fig.savefig(p2)
+        plt.close(fig)
+        saved.append(str(p2.resolve()))
+
+    # 3. OOD Anomaly Detection & Calibration
+    ood_bars = summary_data.get("ood_methods", [])
+    cal = summary_data.get("calibration", {})
+    if ood_bars or cal:
+        fig, axes = plt.subplots(1, 2, figsize=(11.6, 4.6), dpi=220)
+        if ood_bars:
+            m_labels = [str(x["method"]).upper() for x in ood_bars]
+            aps = [float(x["ap"]) * 100.0 for x in ood_bars]
+            fprs = [float(x["fpr95"]) * 100.0 for x in ood_bars]
+            idx = np.arange(len(m_labels))
+            w_bar = 0.36
+            axes[0].bar(idx - w_bar / 2, aps, width=w_bar, color=pal["primary"], label="AP (higher better)")
+            axes[0].bar(idx + w_bar / 2, fprs, width=w_bar, color=pal["series"][3], label="FPR@95 (lower better)")
+            axes[0].set_xticks(idx)
+            axes[0].set_xticklabels(m_labels)
+            axes[0].set_ylabel("Score (%)")
+            axes[0].set_title("Training-Free OOD Detection (RoadAnomaly / Obstacle)")
+            axes[0].legend(frameon=True, facecolor=pal["surface"], edgecolor=pal["border"])
+        else:
+            axes[0].axis("off")
+
+        if cal:
+            c_labels = ["ECE Before TS", "ECE After TS"]
+            c_vals = [float(cal.get("ece_before", 0.0)) * 100.0, float(cal.get("ece_after", 0.0)) * 100.0]
+            bars_c = axes[1].bar(c_labels, c_vals, color=[pal["series"][2], pal["primary"]], width=0.46)
+            axes[1].set_ylabel("Expected Calibration Error (%)")
+            axes[1].set_title(f"Post-Hoc Temperature Scaling (T={cal.get('temperature', 1.0):.2f})")
+            for b_bar, v in zip(bars_c, c_vals):
+                axes[1].text(b_bar.get_x() + b_bar.get_width() / 2.0, v + 0.08, f"{v:.2f}%", ha="center", va="bottom", fontsize=9)
+        else:
+            axes[1].axis("off")
+
+        p3 = out / "kd_v5_ood_and_calibration.png"
+        fig.tight_layout()
+        fig.savefig(p3)
+        plt.close(fig)
+        saved.append(str(p3.resolve()))
+
+    return saved

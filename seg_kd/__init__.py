@@ -1,7 +1,7 @@
-"""Autonomous Driving Semantic Segmentation Knowledge Distillation (v3, L4)."""
+"""Knowledge distillation package for driving semantic segmentation."""
 
 from __future__ import annotations
 
-__version__ = "3.0.0"
+__version__ = "5.0.0"
 
 __all__ = ["__version__"]

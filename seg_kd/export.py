@@ -56,6 +56,9 @@ def export_student_onnx(
     seed: int = 378,
     opset_version: int = 17,
     export_int8: bool = True,
+    calibrate_method: str = "minmax",
+    mixed_adverse_calib_ratio: float = 0.0,
+    exclude_sensitive_nodes: bool = False,
 ) -> dict[str, Any]:
     """Export plain EdgeSegStudent to ONNX FP32 and (optionally) Static QDQ INT8.
 
@@ -73,7 +76,7 @@ def export_student_onnx(
     out_dir.mkdir(parents=True, exist_ok=True)
     model, payload = load_model_checkpoint(checkpoint_path, map_location="cpu")
     model.eval()
-    if payload.get("role") != "student":
+    if payload.get("role") not in {"student", "student_folded_qat"}:
         raise ValueError("export_student_onnx requires a plain student checkpoint")
 
     audit = audit_quantization_friendliness(model)
@@ -129,6 +132,9 @@ def export_student_onnx(
                     image_size=(height, width),
                     calibration_count=calibration_count,
                     seed=seed,
+                    calibrate_method=calibrate_method,
+                    mixed_adverse_calib_ratio=mixed_adverse_calib_ratio,
+                    exclude_sensitive_nodes=exclude_sensitive_nodes,
                 )
 
     report = {
@@ -158,6 +164,17 @@ def export_student_onnx(
     return report
 
 
+def _find_sensitive_onnx_conv_nodes(onnx_path: Path) -> list[str]:
+    """Identify first stem Conv and final 19-class head Conv (<5% MACs) for Mixed-Precision INT8."""
+    import onnx
+
+    model = onnx.load(str(onnx_path))
+    conv_nodes = [n.name for n in model.graph.node if n.op_type == "Conv" and n.name]
+    if len(conv_nodes) <= 2:
+        return []
+    return [conv_nodes[0], conv_nodes[-1]]
+
+
 def _quantize_onnx_static_int8(
     *,
     fp32_path: Path,
@@ -167,6 +184,9 @@ def _quantize_onnx_static_int8(
     image_size: tuple[int, int],
     calibration_count: int,
     seed: int,
+    calibrate_method: str = "minmax",
+    mixed_adverse_calib_ratio: float = 0.0,
+    exclude_sensitive_nodes: bool = False,
 ) -> dict[str, Any]:
     from onnxruntime.quantization import (
         CalibrationDataReader,
@@ -176,9 +196,11 @@ def _quantize_onnx_static_int8(
         quantize_static,
     )
     from onnxruntime.quantization.shape_inference import quant_pre_process
+    from .augment_dg import apply_physical_adverse_dg
 
     chosen = select_calibration_records(manifest, count=calibration_count, seed=seed)
     dataset = DrivingSegDataset(chosen, dataset_root, image_size=image_size, training=False)
+    adverse_cutoff = int(round(len(dataset) * max(0.0, min(0.5, float(mixed_adverse_calib_ratio)))))
 
     class _SegCalibrationReader(CalibrationDataReader):
         def __init__(self) -> None:
@@ -188,8 +210,12 @@ def _quantize_onnx_static_int8(
             if self._idx >= len(dataset):
                 return None
             sample = dataset[self._idx]
+            idx_now = self._idx
             self._idx += 1
-            img = sample["image"].unsqueeze(0).numpy().astype(np.float32)
+            tensor = sample["image"].unsqueeze(0)
+            if adverse_cutoff > 0 and idx_now >= (len(dataset) - adverse_cutoff):
+                tensor = apply_physical_adverse_dg(tensor, prob=1.0, fda_prob=0.0)
+            img = tensor.numpy().astype(np.float32)
             return {"image": img}
 
         def rewind(self) -> None:
@@ -207,6 +233,19 @@ def _quantize_onnx_static_int8(
             quant_input_path = prep_path
         except Exception:
             quant_input_path = fp32_path
+
+    method_key = str(calibrate_method).lower()
+    if method_key == "entropy":
+        cal_enum = CalibrationMethod.Entropy
+        extra_opts: dict[str, Any] = {}
+    elif method_key == "percentile":
+        cal_enum = CalibrationMethod.Percentile
+        extra_opts = {"CalibStridedMinMax": False, "CalibMovingAverage": False}
+    else:
+        cal_enum = CalibrationMethod.MinMax
+        extra_opts = {}
+
+    excluded = _find_sensitive_onnx_conv_nodes(quant_input_path) if exclude_sensitive_nodes else []
     quantize_static(
         model_input=str(quant_input_path),
         model_output=str(int8_path),
@@ -215,16 +254,24 @@ def _quantize_onnx_static_int8(
         activation_type=QuantType.QUInt8,
         weight_type=QuantType.QInt8,
         per_channel=True,
-        calibrate_method=CalibrationMethod.MinMax,
+        calibrate_method=cal_enum,
+        nodes_to_exclude=excluded,
+        extra_options=extra_opts,
     )
     if prep_path.is_file():
         prep_path.unlink()
+    del dataset
+    import gc as _gc
+    _gc.collect()
 
     calib_manifest = {
-        "schema_version": 2,
+        "schema_version": 3,
         "split": "train",
         "seed": seed,
         "count": len(chosen),
+        "calibrate_method": method_key,
+        "mixed_adverse_count": adverse_cutoff,
+        "excluded_sensitive_nodes": excluded,
         "manifest_sha256": manifest["manifest_sha256"],
         "record_ids": [r["id"] for r in chosen],
         "records_sha256": canonical_sha256([r["id"] for r in chosen]),
@@ -239,8 +286,93 @@ def _quantize_onnx_static_int8(
         "sha256": file_sha256(int8_path),
         "quant_format": "QDQ",
         "per_channel": True,
+        "calibrate_method": method_key,
+        "mixed_adverse_count": adverse_cutoff,
+        "excluded_sensitive_nodes": excluded,
         "calibration_count": len(chosen),
         "calibration_manifest_sha256": file_sha256(calib_path),
+    }
+
+
+def export_student_fp16_onnx(
+    fp32_onnx_path: str | Path,
+    output_fp16_path: str | Path,
+    *,
+    max_cloudflare_mib: float = 23.5,
+    checkpoint_path: str | Path | None = None,
+    image_size: tuple[int, int] = (512, 1024),
+) -> dict[str, Any]:
+    """Convert FP32 ONNX to a valid WebGPU FP16 ONNX graph (keep_io_types=True) and verify < 23.5 MiB."""
+    import onnx
+
+    src = Path(fp32_onnx_path)
+    dst = Path(output_fp16_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    converter_used = "onnxconverter_common"
+
+    try:
+        from onnxconverter_common import float16 as onnx_fp16
+
+        model = onnx.load(str(src))
+        model_fp16 = onnx_fp16.convert_float_to_float16(model, keep_io_types=True)
+        onnx.save(model_fp16, str(dst))
+    except Exception:
+        # Fallback: export valid FP32-I/O + FP16-body graph directly via PyTorch Cast wrapper
+        if checkpoint_path is not None and Path(checkpoint_path).is_file():
+            import inspect
+
+            converter_used = "pytorch_fp16_cast_wrapper"
+            pt_model, _ = load_model_checkpoint(checkpoint_path, map_location="cpu")
+            pt_model = pt_model.eval().half()
+
+            class _FP16IOWrapper(torch.nn.Module):
+                def __init__(self, inner: torch.nn.Module) -> None:
+                    super().__init__()
+                    self.inner = inner
+
+                def forward(self, image: torch.Tensor) -> torch.Tensor:
+                    return self.inner(image.half()).float()
+
+            dummy = torch.randn(1, 3, int(image_size[0]), int(image_size[1]), dtype=torch.float32)
+            kw: dict[str, Any] = {
+                "input_names": ["image"],
+                "output_names": ["logits"],
+                "opset_version": 17,
+                "do_constant_folding": True,
+                "dynamic_axes": {"image": {0: "batch"}, "logits": {0: "batch"}},
+            }
+            if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+                kw["dynamo"] = False
+            torch.onnx.export(_FP16IOWrapper(pt_model).eval(), (dummy,), str(dst), **kw)
+        else:
+            raise RuntimeError(
+                "onnxconverter-common is required for valid FP16 ONNX conversion when checkpoint_path is not provided. "
+                "Install via: pip install onnxconverter-common"
+            )
+
+    ort_valid = False
+    try:
+        import onnxruntime as ort
+
+        sess = ort.InferenceSession(str(dst), providers=["CPUExecutionProvider"])
+        in_name = sess.get_inputs()[0].name
+        probe = np.zeros((1, 3, int(image_size[0]), int(image_size[1])), dtype=np.float32)
+        out = sess.run(None, {in_name: probe})[0]
+        ort_valid = bool(np.isfinite(out).all())
+    except Exception:
+        ort_valid = False
+
+    size_bytes = dst.stat().st_size
+    size_mib = size_bytes / (1024.0 * 1024.0)
+    return {
+        "exported": True,
+        "converter": converter_used,
+        "ort_verified": ort_valid,
+        "filename": dst.name,
+        "bytes": size_bytes,
+        "mib": round(size_mib, 3),
+        "sha256": file_sha256(dst),
+        "cloudflare_pages_25mib_safe": size_mib <= float(max_cloudflare_mib),
     }
 
 

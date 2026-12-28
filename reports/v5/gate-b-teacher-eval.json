@@ -1,0 +1,8 @@
+{
+  "ensemble_s4_val_miou_pct": 90.342,
+  "ensemble_s4_safety_miou_pct": 84.831,
+  "segformer_b5_val_miou_pct": 87.575,
+  "ensemble_gain_pp": 2.766,
+  "gate_b_threshold_pp": 2.0,
+  "gate_b_passed": true
+}

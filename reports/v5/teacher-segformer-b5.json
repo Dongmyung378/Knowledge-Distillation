@@ -1,0 +1,53 @@
+{
+  "schema_version": 2,
+  "status": "completed",
+  "role": "teacher",
+  "variant": "segformer_b5",
+  "seed": 378,
+  "configuration": {
+    "epochs": 6,
+    "batch_size": 4,
+    "image_size": [
+      512,
+      1024
+    ],
+    "learning_rate": 4e-05,
+    "head_lr_multiplier": 5.0,
+    "weight_decay": 0.01,
+    "warmup_epochs": 1,
+    "lambda_dice": 0.25,
+    "grad_clip": 1.0,
+    "precision": "bf16",
+    "num_workers": 2,
+    "pretrained": true,
+    "hf_model_id": "nvidia/segformer-b5-finetuned-cityscapes-1024-1024",
+    "deterministic": false,
+    "compile_model": false,
+    "verbose": true,
+    "variant": "segformer_b5"
+  },
+  "configuration_sha256": "ae3b462d4cf663ee49657b597e0997e3f20ca7f5c1e144edc837089eafa91f45",
+  "manifest_sha256": "81fd3d7f7a812d156e9947ca9286022c735926c30ff924761f9a9c248b555842",
+  "best_epoch": 6,
+  "validation_miou": 0.875752,
+  "validation_safety_miou": 0.792399,
+  "validation_ece": 0.003863,
+  "parameter_count": 84607955,
+  "model_filename": "teacher.pt",
+  "model_sha256": "802d16f997f00fc7d91090fa038644c7ab094b99e87fb80202826b8228ee3c87",
+  "weights_sha256": "1e9a91846457dcc809c4cdfe44eee0ec05dd6a6a9a547f36d969180d1e78b32b",
+  "seconds": 2034.283,
+  "runtime": {
+    "python": "3.13.15",
+    "torch": "2.11.0+cu128",
+    "platform": "Linux",
+    "device": "cuda",
+    "precision": "bf16",
+    "cuda_available": true,
+    "gpu_name": "NVIDIA L4",
+    "gpu_vram_gib": 22.03,
+    "cuda_version": "12.8",
+    "bf16_supported": true
+  },
+  "best_logged_val_miou": 0.875752
+}
