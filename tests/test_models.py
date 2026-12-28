@@ -70,11 +70,12 @@ class ModelArchitectureTests(unittest.TestCase):
             self.assertEqual(payload["weights_sha256"], weights_sha256(reloaded))
             with torch.no_grad():
                 torch.testing.assert_close(student(x), reloaded(x))
-            # Verify TorchScript tracing via the plain export wrapper succeeds cleanly.
+            # Verify PyTorch export graph lowering via the plain export wrapper succeeds cleanly.
             from seg_kd.export import _PlainLogitsExportWrapper
-            traced = torch.jit.trace(_PlainLogitsExportWrapper(reloaded).eval(), x)
+            wrapper = _PlainLogitsExportWrapper(reloaded).eval()
+            exported = torch.export.export(wrapper, (x,)).module()
             with torch.no_grad():
-                torch.testing.assert_close(reloaded(x), traced(x))
+                torch.testing.assert_close(reloaded(x), exported(x))
 
     def test_segformer_b4_offline_config_matches_real_b4_and_roundtrips(self) -> None:
         teacher = build_teacher(variant="segformer_b4", pretrained=False).eval()

@@ -25,8 +25,8 @@
 
   <rect x="76" y="268" width="464" height="104" rx="13" fill="#F4F7F2" stroke="#C8D7C3" stroke-width="1.2"/>
   <text x="96" y="295" fill="#2B4C27" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="12.8" font-weight="700">TEACHER ENSEMBLE (OFFLINE S4 + ONLINE B5)</text>
-  <text x="96" y="325" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="19" font-weight="750">EoMT-L + OneFormer-Swin-L + SegFormer-B5</text>
-  <text x="96" y="352" fill="#4D5C4C" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="13.8">Val mIoU 90.34% | Safety 84.83% | Probability-Space Log-Logit Blend</text>
+  <text x="96" y="324" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="16.5" font-weight="750">EoMT-L + OneFormer-Swin-L + SegFormer-B5</text>
+  <text x="96" y="351" fill="#4D5C4C" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="12.6">Val mIoU 90.34% | Safety 84.83% | Probability-Space Blending</text>
 
   <line x1="308" y1="376" x2="308" y2="412" stroke="#2B4C27" stroke-width="3"/>
   <polygon points="300,406 316,406 308,418" fill="#2B4C27"/>
@@ -34,8 +34,8 @@
 
   <rect x="76" y="422" width="464" height="114" rx="13" fill="#E3EFE0" stroke="#2B4C27" stroke-width="1.6"/>
   <text x="96" y="449" fill="#1B3318" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="12.8" font-weight="700">STUDENT DEPLOYMENT | DIRECT MIXED-PRECISION INT8</text>
-  <text x="96" y="481" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="20" font-weight="800">MobileNetV4-Medium + SPPM (7.94M | 8.31 MiB)</text>
-  <text x="96" y="510" fill="#2B4C27" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="14" font-weight="700">38.9x Smaller than Teacher | 512x1024 CPU 40.8 ms (24.5 FPS)</text>
+  <text x="96" y="480" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="17.5" font-weight="800">MobileNetV4-Medium + SPPM (7.94M)</text>
+  <text x="96" y="510" fill="#2B4C27" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="12.8" font-weight="700">8.31 MiB INT8 (38.9x smaller) | 512x1024 CPU 40.8 ms (24.5 FPS)</text>
 
   <rect x="76" y="554" width="464" height="52" rx="11" fill="#F4F7F2" stroke="#D5E0D0" stroke-width="1.2"/>
   <text x="308" y="585" text-anchor="middle" fill="#1B3318" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="14" font-weight="700">SHA-256 Frozen Locked Eval (500 imgs) | Paired Bootstrap p &lt; 0.0001</text>
@@ -44,17 +44,17 @@
   <rect x="596" y="182" width="556" height="136" rx="16" fill="#FFFFFF" stroke="#D5E0D0" stroke-width="1.5"/>
   <text x="626" y="214" fill="#4D5C4C" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="13.5" font-weight="700">01 | CITYSCAPES LOCKED EVAL (512x1024, 500 FRAMES)</text>
   <text x="626" y="254" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="28" font-weight="800">FP32 73.70% / INT8 73.06%</text>
-  <text x="626" y="290" fill="#2B4C27" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="14.5" font-weight="700">Safety 6-Class 65.79% (INT8 65.42%) | +2.48%p vs Baseline (95% CI)</text>
+  <text x="626" y="290" fill="#2B4C27" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="13.8" font-weight="700">Safety 6-Class 65.79% (INT8 65.42%) | +2.48%p vs Baseline</text>
 
   <rect x="596" y="336" width="556" height="136" rx="16" fill="#FFFFFF" stroke="#D5E0D0" stroke-width="1.5"/>
   <text x="626" y="368" fill="#4D5C4C" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="13.5" font-weight="700">02 | 4-BACKBONE PARETO &amp; QUANTIZATION AUDIT</text>
-  <text x="626" y="408" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="25" font-weight="800">Only MobileNetV4-Medium Passes Gate D</text>
-  <text x="626" y="444" fill="#4D5C4C" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="14.5">384x768 INT8 22.3 ms (1.71x speedup) | Direct PTQ beats QAT by +3.37%p</text>
+  <text x="626" y="408" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="22.5" font-weight="800">Only MobileNetV4-Medium Passes Gate D</text>
+  <text x="626" y="444" fill="#4D5C4C" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="13.4">384x768 INT8 22.3 ms (1.71x) | Direct PTQ beats QAT (+3.37%p)</text>
 
   <rect x="596" y="490" width="556" height="138" rx="16" fill="#E3EFE0" stroke="#2B4C27" stroke-width="1.8"/>
   <text x="626" y="522" fill="#1B3318" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="13.5" font-weight="700">03 | ZERO-SHOT TRANSFER, CALIBRATION &amp; OOD SAFETY</text>
-  <text x="626" y="562" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="26" font-weight="800">KITTI 57.63% | OOD AUROC 98.49%</text>
-  <text x="626" y="598" fill="#1B3318" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="14.5" font-weight="700">RoadObstacle21 FPR@95 5.50% | ECE 0.0028 (-78.5%) | CS-C Unseen-11 50.16%</text>
+  <text x="626" y="562" fill="#182218" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="25.5" font-weight="800">KITTI 57.63% | OOD AUROC 98.49%</text>
+  <text x="626" y="598" fill="#1B3318" font-family="'Segoe UI','Inter','Helvetica Neue',sans-serif" font-size="13.2" font-weight="700">FPR@95 5.50% | ECE 0.0028 (-78.5%) | CS-C Unseen-11 50.16%</text>
 
   <!-- Bottom Summary Banner -->
   <rect x="48" y="652" width="1104" height="72" rx="14" fill="#1F3A1C"/>
