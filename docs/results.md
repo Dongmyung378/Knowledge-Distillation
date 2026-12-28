@@ -8,7 +8,7 @@ All v5 figures come from the frozen JSON reports in [`reports/v5/`](../reports/v
 
 | Model | Params | Size | mIoU | Safety 6-Class | Pixel Acc | ECE | CPU 4T p50 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Baseline (`MobileNetV4-Medium`, no KD) | `7.94M` | `30.22 MiB` | `71.22%` | | | | |
+| Baseline (`MobileNetV4-Medium`, 40 ep, no KD/DG) | `7.94M` | `30.22 MiB` | `71.22%` | | | | |
 | **v5 Flagship FP32 (`WiSE-FT`)** | `7.94M` | `30.22 MiB` | **73.70%** | **65.79%** | `95.27%` | `0.0130` (`0.0028` cal) | |
 | **v5 Direct Mixed-PTQ INT8** | `7.94M` | **`8.31 MiB`** | **73.06%** | **65.42%** | `95.07%` | `0.0136` | **`40.80 ms` (`24.5 FPS`)** |
 | v5 Post-hoc QAT INT8 (negative result) | `7.90M` | `8.35 MiB` | `69.69%` | `61.42%` | `94.71%` | `0.0179` | |
@@ -16,7 +16,10 @@ All v5 figures come from the frozen JSON reports in [`reports/v5/`](../reports/v
 | v4 Flagship Clean INT8 (`384x768`) | `7.54M` | `7.90 MiB` | `67.95%` | `57.94%` | `94.10%` | `0.0254` | `24.70 ms` (`40.5 FPS`) |
 | v4 Teacher `SegFormer-B5` (`384x768`) | `84.61M` | `323.14 MiB` | `74.83%` | `65.57%` | `95.48%` | `0.0158` | `1631.33 ms` (`0.61 FPS`) |
 
-- **Paired Bootstrap 95% CI (500 images, 10,000 resamples, v5 FP32 vs `71.22%` Baseline)**: **`+2.48%p`**, 95% CI **`[+1.77%p, +3.31%p]`**, **`p < 0.0001`**.
+- **Paired Bootstrap 95% CI (500 images, 10,000 resamples, full v5 pipeline vs 40-epoch Baseline `71.22%`)**: **`+2.48%p`**, 95% CI **`[+1.77%p, +3.31%p]`**, **`p < 0.0001`**. Note: this compares the full v5 pipeline (`KD + 65ep + DG + WiSE-FT`) against the 40-epoch no-KD baseline; no 65-epoch `DG + WiSE-FT` no-KD control was run in v5.
+- **Controlled same-schedule KD isolation**:
+  - `v5` Phase C (`512x1024`, same 40 epochs): `baseline` `70.88%` (safety `62.73%`, ECE `0.0195`) vs `pm_cwd_ls` `69.84%` (safety `62.01%`) vs `v5_full` `70.45%` (**safety `63.61%`, `+0.88%p`**, **ECE `0.0148`, `-24%`**). At 40 epochs with strong supervised losses, pure KD did not yet surpass baseline on overall mIoU (`-0.43%p`) and primarily improved safety classes and calibration.
+  - `v3/v4` controlled studies (`384x768`, identical schedule): `MobileNetV4-Medium` improved **`+1.36%p`** (`67.15% -> 68.51%`, safety **`+2.35%p`** `55.88% -> 58.23%`), and 3-seed paired `MobileNetV4-Small` (`1.50M`) won 3/3 seeds (`+0.61%p` mIoU, **`+1.88%p`** safety, 6/6 safety classes positive).
 - **3-Seed DG Validation (`378 / 379 / 380`, 65 epochs)**: `mIoU = 71.64% ± 1.12%` (`72.90%`, `70.76%`, `71.25%`), `safety = 64.98% ± 0.75%` (`65.84%`, `64.43%`, `64.68%`).
 
 ## 2. Gate B, Gate C, and 4-Backbone Pareto (Gate D)
