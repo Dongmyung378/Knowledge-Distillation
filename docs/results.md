@@ -45,6 +45,6 @@ All v5 figures come from the frozen JSON reports in [`reports/v5/`](../reports/v
 
 ## 4. Per-Class Locked Evaluation IoU (`512x1024`)
 
-![19-Class Per-Class IoU](../assets/figures/kd-v5-per-class.png)
+![19-Class Per-Class IoU](../assets/figures/en/kd-v5-per-class.png)
 
 Safety-critical classes (`person 76.46% / 76.03%`, `bicycle 71.52% / 71.16%`, `traffic_sign 70.46% / 69.91%`, `traffic_light 61.13% / 60.44%`, `motorcycle 57.80% / 57.78%`, `rider 57.36% / 57.19%`) lose only `-0.37%p` on average after Direct Mixed-Precision INT8 quantization. Rare heavy vehicles also hold strong scores (`bus 82.87%`, `truck 73.81%`, `train 71.00%`).
