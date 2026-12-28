@@ -1,0 +1,8 @@
+{
+  "baseline_val_miou_pct": 70.877,
+  "pm_cwd_ls_val_miou_pct": 69.84,
+  "mgd_lovasz_boundary_gain_pp": 0.606,
+  "keep_online_mgd": true,
+  "selected_method": "full_kd",
+  "full_kd_val_miou_pct": 70.446
+}

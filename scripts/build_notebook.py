@@ -40,7 +40,7 @@ Reproducible notebook for the Cityscapes 512x1024 cross-architecture distillatio
 (`EoMT-L + OneFormer-Swin-L + SegFormer-B5 -> MobileNetV4-Medium + SPPM`).
 
 Set `RUN_MODE` in Cell 1:
-- `verify_release`: downloads the `v5.0-models` ONNX artifacts, checks SHA-256 hashes, and benchmarks CPU latency.
+- `verify_release`: downloads the published `models` ONNX artifacts, checks SHA-256 hashes, and benchmarks CPU latency.
 - `train_full`: runs dataset preparation, teacher caching, ablation, 4-backbone Pareto selection, domain generalization, WiSE-FT merging, INT8/FP16 export, and locked evaluation.
 """
         ),
@@ -53,12 +53,12 @@ from pathlib import Path
 
 RUN_MODE = "verify_release"  # "verify_release" or "train_full"
 REPO_URL = "https://github.com/Dongmyung378/Knowledge-Distillation.git"
-WORK_DIR = Path("/content/seg_kd_v5")
+WORK_DIR = Path("/content/seg_kd")
 REPO_DIR = WORK_DIR / "repo"
 DATA_DIR = WORK_DIR / "data"
 CACHE_DIR = WORK_DIR / "teacher_s4_cache"
-OUTPUT_DIR = WORK_DIR / "runs" / "v5"
-PLAN_PATH = REPO_DIR / "configs" / "l4-plan-v5.json"
+OUTPUT_DIR = WORK_DIR / "runs" / "cityscapes_512"
+PLAN_PATH = REPO_DIR / "configs" / "l4-plan.json"
 
 for path in (WORK_DIR, DATA_DIR, CACHE_DIR, OUTPUT_DIR):
     path.mkdir(parents=True, exist_ok=True)
@@ -94,7 +94,7 @@ if torch.cuda.is_available():
             """
 ## 1. Quick Verification Mode
 
-Verifies the published `v5.0-models` ONNX artifacts against `reports/v5/release-models-v5.json`
+Verifies the published `models` ONNX artifacts against `reports/release-models.json`
 and runs a 4-thread CPU ONNX Runtime latency check.
 """
         ),
@@ -108,8 +108,6 @@ if RUN_MODE == "verify_release":
         [
             sys.executable,
             str(REPO_DIR / "scripts" / "verify_release_models.py"),
-            "--release",
-            "v5",
             "--cache-dir",
             str(WORK_DIR / "verified_models"),
         ],
@@ -148,7 +146,7 @@ from seg_kd.taxonomy import map_mask_to_train_ids
 PLAN = json.loads(PLAN_PATH.read_text(encoding="utf-8"))
 CS_DIR = DATA_DIR / "cityscapes"
 KITTI_DIR = DATA_DIR / "kitti"
-CS_MANIFEST_PATH = OUTPUT_DIR / "cityscapes-manifest-v5.json"
+CS_MANIFEST_PATH = OUTPUT_DIR / "cityscapes-manifest.json"
 
 if RUN_MODE == "train_full":
     if not (CS_DIR / "train" / "images").exists():
@@ -252,7 +250,7 @@ if RUN_MODE == "train_full":
             """
 ## 4. Distillation Ablation and 4-Backbone Pareto Selection
 
-Runs the 40-epoch distillation ablation (`baseline`, `pm_cwd_ls`, `v5_full`) from shared initial
+Runs the 40-epoch distillation ablation (`baseline`, `pm_cwd_ls`, `full_kd`) from shared initial
 weights, then evaluates `MobileNetV4-Medium` and `HGNetV2-B2/B1/B0` for static INT8 drop
 and 4-thread CPU latency (Gate D).
 """
@@ -283,7 +281,7 @@ if RUN_MODE == "train_full":
     for method, extra in (
         ("baseline", {"use_mgd": False, "teacher_cache_dir": None}),
         ("pm_cwd_ls", {"use_mgd": False, "teacher_cache_dir": str(CACHE_DIR)}),
-        ("v5_full", {"use_mgd": True, "teacher_cache_dir": str(CACHE_DIR)}),
+        ("full_kd", {"use_mgd": True, "teacher_cache_dir": str(CACHE_DIR)}),
     ):
         run_dir = OUTPUT_DIR / "phase_c" / method
         rep_path = run_dir / "training-report.json"
@@ -312,8 +310,8 @@ if RUN_MODE == "train_full":
         )
         ablation_reports[method] = res["report"]
 
-    gain_pp = (ablation_reports["v5_full"]["validation_miou"] - ablation_reports["pm_cwd_ls"]["validation_miou"]) * 100.0
-    selected_method = "v5_full" if gain_pp >= float(PLAN["stop_rules"]["gate_c_mgd_min_gain_over_pm_cwd_ls_pp"]) else "pm_cwd_ls"
+    gain_pp = (ablation_reports["full_kd"]["validation_miou"] - ablation_reports["pm_cwd_ls"]["validation_miou"]) * 100.0
+    selected_method = "full_kd" if gain_pp >= float(PLAN["stop_rules"]["gate_c_mgd_min_gain_over_pm_cwd_ls_pp"]) else "pm_cwd_ls"
     print("Selected method:", selected_method)
 
     pareto_rows = []
@@ -330,7 +328,7 @@ if RUN_MODE == "train_full":
                 "image_size": PLAN["dataset"]["image_size"],
                 "epochs": int(PROFILE["pareto_epochs"]),
                 "qat_epochs": 0,
-                "use_mgd": selected_method == "v5_full",
+                "use_mgd": selected_method == "full_kd",
                 "teacher_cache_dir": str(CACHE_DIR),
             }
             train_student(
@@ -340,7 +338,7 @@ if RUN_MODE == "train_full":
                 arch=arch,
                 method=selected_method,
                 seed=378,
-                teacher_path=TEACHER_CKPT if selected_method == "v5_full" else None,
+                teacher_path=TEACHER_CKPT if selected_method == "full_kd" else None,
                 config=cfg,
                 device_spec="cuda",
                 overwrite=True,
@@ -416,7 +414,7 @@ if RUN_MODE == "train_full":
             "image_size": PLAN["dataset"]["image_size"],
             "epochs": int(PROFILE["dg_epochs"]),
             "qat_epochs": 0,
-            "use_mgd": selected_method == "v5_full",
+            "use_mgd": selected_method == "full_kd",
             "teacher_cache_dir": str(CACHE_DIR),
         }
         train_student(
@@ -426,7 +424,7 @@ if RUN_MODE == "train_full":
             arch=flagship_arch,
             method=selected_method,
             seed=378,
-            teacher_path=TEACHER_CKPT if selected_method == "v5_full" else None,
+            teacher_path=TEACHER_CKPT if selected_method == "full_kd" else None,
             config=dg_cfg,
             device_spec="cuda",
             overwrite=True,
@@ -531,7 +529,7 @@ from seg_kd.models import load_model_checkpoint
 from seg_kd.training import write_json
 
 if RUN_MODE == "train_full":
-    freeze_path = OUTPUT_DIR / "evaluation-freeze-v5.json"
+    freeze_path = OUTPUT_DIR / "evaluation-freeze.json"
     create_evaluation_freeze(
         manifest=cs_manifest,
         model_paths={
@@ -556,17 +554,17 @@ if RUN_MODE == "train_full":
     locked_loader = DataLoader(locked_ds, batch_size=4, shuffle=False, num_workers=2)
 
     device = torch.device("cuda")
-    model_v5, _ = load_model_checkpoint(wiseft_ckpt, map_location=device)
-    model_v5 = model_v5.to(device).eval()
-    sml_stats = fit_sml_statistics(model_v5, val_loader, device=device, use_amp=True)
-    ood = evaluate_ood_hf_suite(model_v5, sml_stats, temperature=temp_star, image_size=(512, 1024), device_spec="cuda")
-    csc = evaluate_cityscapes_c_suite(model_v5, cs_manifest, CS_DIR, split="locked_eval", max_frames=100, image_size=(512, 1024), device_spec="cuda")
+    model_final, _ = load_model_checkpoint(wiseft_ckpt, map_location=device)
+    model_final = model_final.to(device).eval()
+    sml_stats = fit_sml_statistics(model_final, val_loader, device=device, use_amp=True)
+    ood = evaluate_ood_hf_suite(model_final, sml_stats, temperature=temp_star, image_size=(512, 1024), device_spec="cuda")
+    csc = evaluate_cityscapes_c_suite(model_final, cs_manifest, CS_DIR, split="locked_eval", max_frames=100, image_size=(512, 1024), device_spec="cuda")
 
     model_base, _ = load_model_checkpoint(OUTPUT_DIR / "phase_c" / "baseline" / "student.pt", map_location=device)
     model_base = model_base.to(device).eval()
     cms_base = evaluate_pytorch_model(model_base, locked_loader, device=device, split="locked_eval", use_amp=True, return_per_image_cms=True)["per_image_cms"]
-    cms_v5 = evaluate_pytorch_model(model_v5, locked_loader, device=device, split="locked_eval", use_amp=True, return_per_image_cms=True)["per_image_cms"]
-    boot = paired_bootstrap_miou_ci(cms_base, cms_v5, num_resamples=10000, seed=378)
+    cms_final = evaluate_pytorch_model(model_final, locked_loader, device=device, split="locked_eval", use_amp=True, return_per_image_cms=True)["per_image_cms"]
+    boot = paired_bootstrap_miou_ci(cms_base, cms_final, num_resamples=10000, seed=378)
 
     summary = {
         "locked_eval_fp32_miou_pct": round(ev_fp32["miou"] * 100.0, 2),

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-label="Driving Segmentation Knowledge Distillation v5 Summary Card">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-label="Driving Segmentation Knowledge Distillation Summary Card">
   <defs>
     <linearGradient id="bgEn" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#F6F9F4"/>
@@ -12,13 +12,12 @@
   <rect width="1200" height="760" fill="url(#bgEn)"/>
   <rect width="1200" height="10" fill="url(#topBarEn)"/>
 
-  <rect x="48" y="34" width="310" height="32" rx="16" fill="#E3EFE0" stroke="#2B4C27" stroke-width="1.2"/>
-  <text x="203" y="55" text-anchor="middle" fill="#1B3318" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13" font-weight="700">AUTONOMOUS DRIVING | EDGE KD v5</text>
+  <rect x="48" y="34" width="286" height="32" rx="16" fill="#E3EFE0" stroke="#2B4C27" stroke-width="1.2"/>
+  <text x="191" y="55" text-anchor="middle" fill="#1B3318" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13" font-weight="700">AUTONOMOUS DRIVING | EDGE KD</text>
 
   <text x="48" y="112" fill="#182218" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="34" font-weight="800">Driving Segmentation Knowledge Distillation</text>
   <text x="48" y="146" fill="#4D5C4C" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="17.5">3-Teacher Ensemble to 7.94M MobileNetV4-Medium INT8 Real-Time Edge Deployment</text>
 
-  <!-- Left Pipeline Column (x=48..552, w=504) -->
   <rect x="48" y="178" width="504" height="456" rx="18" fill="#FFFFFF" stroke="#D5E0D0" stroke-width="1.5"/>
   <text x="76" y="214" fill="#2B4C27" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13.5" font-weight="700">DISTILLATION &amp; QUANTIZATION PIPELINE (512x1024)</text>
 
@@ -34,14 +33,13 @@
   <rect x="76" y="398" width="448" height="122" rx="13" fill="#E3EFE0" stroke="#2B4C27" stroke-width="1.6"/>
   <text x="98" y="426" fill="#1B3318" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="12.5" font-weight="700">STEP 2 | EDGE STUDENT &amp; DIRECT MIXED-PTQ INT8</text>
   <text x="98" y="458" fill="#182218" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="19" font-weight="800">MobileNetV4-Medium + SPPM (7.94M)</text>
-  <text x="98" y="488" fill="#1B3318" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13.5" font-weight="700">8.31 MiB INT8 (38.9x smaller than teacher)</text>
+  <text x="98" y="488" fill="#1B3318" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13.5" font-weight="700">8.31 MiB INT8 (72.5% smaller than 30.22 MiB FP32)</text>
   <text x="98" y="509" fill="#4D5C4C" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="12.8">512x1024 CPU 40.8 ms (24.5 FPS) | WebGPU 15.17 MiB</text>
 
   <rect x="76" y="544" width="448" height="64" rx="12" fill="#F4F7F2" stroke="#D5E0D0" stroke-width="1.2"/>
   <text x="300" y="572" text-anchor="middle" fill="#182218" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13.5" font-weight="700">SHA-256 Frozen Locked Eval (500 imgs)</text>
-  <text x="300" y="595" text-anchor="middle" fill="#4D5C4C" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="12.5">Full v5 pipeline +2.48%p vs 40ep baseline (p &lt; 0.0001)</text>
+  <text x="300" y="595" text-anchor="middle" fill="#4D5C4C" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="12.5">Full pipeline +2.48%p vs 40ep baseline (p &lt; 0.0001)</text>
 
-  <!-- Right KPI Column (x=584..1152, w=568) -->
   <rect x="584" y="178" width="568" height="138" rx="16" fill="#FFFFFF" stroke="#D5E0D0" stroke-width="1.5"/>
   <text x="614" y="210" fill="#4D5C4C" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13" font-weight="700">01 | CITYSCAPES LOCKED EVAL (512x1024, 500 FRAMES)</text>
   <text x="614" y="253" fill="#182218" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="27" font-weight="800">FP32 73.70% / INT8 73.06%</text>
@@ -57,8 +55,7 @@
   <text x="614" y="569" fill="#182218" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="26" font-weight="800">KITTI 57.63% | OOD 98.49%</text>
   <text x="614" y="605" fill="#1B3318" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="13.8" font-weight="700">FPR@95 5.50% | ECE 0.0028 (-78.5%) | Unseen-11 50.16%</text>
 
-  <!-- Bottom Banner -->
   <rect x="48" y="658" width="1104" height="66" rx="14" fill="#1F3A1C"/>
   <text x="80" y="697" fill="#E8F2E6" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="15.5" font-weight="700">Direct INT8 8.31 MiB (40.8 ms) | WebGPU FP16 15.17 MiB | 3-Seed 71.64% ± 1.12%</text>
-  <text x="1120" y="697" text-anchor="end" fill="#BBD5B6" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="14.5" font-weight="700">v5.0-models</text>
+  <text x="1120" y="697" text-anchor="end" fill="#BBD5B6" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="14.2" font-weight="700">ONNX INT8 / FP16</text>
 </svg>

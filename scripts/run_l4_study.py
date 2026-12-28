@@ -213,8 +213,7 @@ def run_study(
             qat_dir = out / "qat" / f"seed-{deploy_seed}" / selected_method
             qat_ckpt = qat_dir / "student-qat.pt"
             if not qat_ckpt.is_file():
-                # Fixed v5 QAT flow: fine-tune directly from converged deploy_student_ckpt
-                # without running a destructive 1-epoch fresh train_student reset!
+                # Fine-tune QAT directly from converged deploy_student_ckpt without resetting weights.
                 finetune_student_qat(
                     checkpoint_path=deploy_student_ckpt,
                     dataset_root=dataset_root,

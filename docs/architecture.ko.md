@@ -23,7 +23,7 @@
 
 ## 2. 양자화 친화형 학생 모델 (`MobileNetV4-Medium + SPPM`)
 
-- **백본**: 4-백본 Gate D 비교(`HGNetV2-B2/B1/B0` 대비)에서 유일하게 통과한 `mobilenetv4_conv_medium.e500_r256_in1k`(`timm`)을 사용합니다.
+- **백본**: 4-백본 Gate D 비교(`HGNetV2-B2/B1/B0` 대비)에서 유일하게 통과한 `mobilenetv4_conv_medium.e250_r384_in12k_ft_in1k`(`timm`)을 사용합니다.
 - **디코더 (`seg_kd/models.py`)**: `fpn_dim = 128` 경량 FPN과 `SPPM` 컨텍스트 모듈을 결합했습니다. `SPPM`은 동적 `adaptive_avg_pool2d` 대신 전역 `mean`과 고정 커널 `avg_pool2d`(`2x2`, `4x4`)를 사용해 ONNX opset-17 변환 시 그래프 오류가 발생하지 않습니다.
 - **양자화 사전 감사**: 내보내기 전 자동 검증을 수행합니다(`Conv 91개`, `SE 0개`, `Sigmoid 0개`, `LayerNorm 0개`, `HardSwish 0개`). 학습 전용 보조 헤드와 MixStyle은 추론 그래프에서 완전히 제거됩니다.
 

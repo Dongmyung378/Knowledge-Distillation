@@ -1,116 +1,240 @@
 {
-  "schema_version": 2,
-  "protocol": "driving-seg-kd-l4-v4",
+  "schema_version": 1,
+  "protocol": "driving-seg-kd-colab-enterprise-l4",
   "target_hardware": {
-    "training_gpu": "NVIDIA L4 (24 GiB, Ada Lovelace)",
+    "platform": "Google Colab Enterprise (Vertex AI Managed Runtime, On-Demand)",
+    "training_gpu": "NVIDIA L4 (24 GiB VRAM, 22.03 GiB usable, Ada Lovelace)",
+    "host_ram_guard_gib": 12.0,
     "training_precision": "bf16",
+    "tf32_enabled": true,
     "deployment_targets": [
-      "CPU ONNX Runtime (FP32 vs Static QDQ INT8, 4 threads)",
-      "L4 CUDA (BF16)"
+      "CPU ONNX Runtime (FP32 vs Mixed-Precision Static QDQ INT8, 4 threads)",
+      "NVIDIA L4 TensorRT 10+ (--stronglyTyped --useCudaGraph)",
+      "Browser WebGPU FP16 (<23.5 MiB Cloudflare Pages cap) + WASM INT8"
     ]
+  },
+  "license_policy": {
+    "code_and_pretrained_backbones": "MIT and Apache-2.0 dependencies only",
+    "cityscapes_checkpoints": "Cityscapes academic and non-commercial evaluation terms apply"
+  },
+  "billing_profiles": {
+    "colab_us_104h": {
+      "region": "us-central1",
+      "machine_type": "g2-standard-4",
+      "estimated_krw_per_hour": 1320,
+      "budget_ceiling_krw": 140000,
+      "total_gpu_hours": 104.0,
+      "estimated_total_krw": 137280,
+      "ablation_epochs": 45,
+      "pareto_epochs": 60,
+      "dg_epochs": 75,
+      "final_3seed_epochs": 75,
+      "pareto_students": [
+        {
+          "arch": "mobilenetv4_medium_in12k",
+          "fpn_dim": 128,
+          "decoder_context": "sppm"
+        },
+        {
+          "arch": "hgnetv2_b2",
+          "fpn_dim": 128,
+          "decoder_context": "sppm"
+        },
+        {
+          "arch": "hgnetv2_b1",
+          "fpn_dim": 128,
+          "decoder_context": "sppm"
+        },
+        {
+          "arch": "hgnetv2_b0",
+          "fpn_dim": 96,
+          "decoder_context": "sppm"
+        },
+        {
+          "arch": "mobilenetv4_small",
+          "fpn_dim": 96,
+          "decoder_context": "sppm"
+        }
+      ]
+    },
+    "colab_seoul_96h": {
+      "region": "asia-northeast3",
+      "machine_type": "g2-standard-4",
+      "estimated_krw_per_hour": 1420,
+      "budget_ceiling_krw": 140000,
+      "total_gpu_hours": 96.0,
+      "estimated_total_krw": 136320,
+      "ablation_epochs": 40,
+      "pareto_epochs": 55,
+      "dg_epochs": 65,
+      "final_3seed_epochs": 65,
+      "pareto_students": [
+        {
+          "arch": "mobilenetv4_medium_in12k",
+          "fpn_dim": 128,
+          "decoder_context": "sppm"
+        },
+        {
+          "arch": "hgnetv2_b2",
+          "fpn_dim": 128,
+          "decoder_context": "sppm"
+        },
+        {
+          "arch": "hgnetv2_b1",
+          "fpn_dim": 128,
+          "decoder_context": "sppm"
+        },
+        {
+          "arch": "hgnetv2_b0",
+          "fpn_dim": 96,
+          "decoder_context": "sppm"
+        }
+      ]
+    }
   },
   "dataset": {
-    "primary_options": ["cityscapes", "bdd100k"],
-    "zero_shot_eval": "kitti",
+    "primary": "cityscapes_hf_group_disjoint",
+    "image_size": [
+      512,
+      1024
+    ],
+    "parity_image_size": [
+      384,
+      768
+    ],
     "num_classes": 19,
     "ignore_index": 255,
-    "safety_critical_classes": [
-      "traffic_light",
-      "traffic_sign",
-      "person",
-      "rider",
-      "motorcycle",
-      "bicycle"
+    "dhash_leakage_max_hamming": 2,
+    "zero_shot_benchmarks": [
+      "kitti_semantics_200",
+      "bdd100k_val_1000",
+      "cityscapes_c_15x5_seen4_vs_unseen11"
+    ],
+    "ood_benchmarks_140": [
+      "roadanomaly21_val_10",
+      "roadobstacle21_val_30",
+      "fishyscapes_lostandfound_val_100"
     ]
   },
-  "seeds": [378, 379, 380],
+  "seeds": [
+    378,
+    379,
+    380
+  ],
   "deployment_seed": 378,
-  "image_size": [384, 768],
-  "teacher": {
-    "variant": "segformer_b5",
-    "hf_model_id": "nvidia/segformer-b5-finetuned-cityscapes-1024-1024",
-    "pretrained": true,
-    "epochs": 8,
-    "batch_size": 6,
-    "learning_rate": 4e-5,
-    "head_lr_multiplier": 5.0,
-    "weight_decay": 0.01,
-    "warmup_epochs": 1,
-    "lambda_dice": 0.25,
-    "precision": "bf16",
-    "num_workers": 4
+  "teachers": {
+    "offline_ensemble_s4": [
+      "eomt_large",
+      "oneformer_swin_large"
+    ],
+    "cache_size_s4": [
+      128,
+      256
+    ],
+    "use_flip_tta": true,
+    "tta_scales": [
+      1.0
+    ],
+    "online_teacher": {
+      "variant": "segformer_b5",
+      "hf_model_id": "nvidia/segformer-b5-finetuned-cityscapes-1024-1024",
+      "pretrained": true,
+      "epochs": 6,
+      "batch_size": 4,
+      "learning_rate": 4e-05,
+      "head_lr_multiplier": 5.0,
+      "weight_decay": 0.01,
+      "warmup_epochs": 1,
+      "lambda_dice": 0.25,
+      "precision": "bf16",
+      "num_workers": 2
+    },
+    "gamma_online_min": 0.15,
+    "gamma_online_max": 0.45
   },
   "main_student": {
-    "arch": "mobilenetv4_small",
-    "fpn_dim": 96,
-    "pretrained_backbone": true,
-    "epochs": 35,
-    "batch_size": 16,
-    "learning_rate": 1.2e-3,
-    "weight_decay": 3e-4,
-    "warmup_epochs": 3,
-    "temperature": 4.0,
-    "lambda_dice": 0.25,
-    "lambda_logit_kd": 0.8,
-    "lambda_feat_kd": 0.4,
-    "feature_stages": ["s4", "s8", "s16", "s32"],
-    "safety_boost": 1.35,
-    "ema_decay": 0.992,
-    "precision": "bf16",
-    "channels_last": true,
-    "compile_model": false,
-    "num_workers": 4,
-    "qat_epochs": 8,
-    "qat_lr_scale": 0.1
-  },
-  "robust_asymmetric_student": {
-    "arch": "mobilenetv4_medium",
+    "arch": "mobilenetv4_medium_in12k",
     "fpn_dim": 128,
+    "decoder_context": "sppm",
+    "use_aux_heads": true,
+    "use_mixstyle": true,
     "pretrained_backbone": true,
-    "epochs": 45,
-    "batch_size": 16,
-    "learning_rate": 1.2e-3,
-    "weight_decay": 3e-4,
+    "batch_size": 8,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0003,
     "warmup_epochs": 3,
-    "temperature": 4.0,
+    "temperature": 1.5,
     "lambda_dice": 0.25,
-    "lambda_logit_kd": 0.8,
-    "lambda_feat_kd": 0.4,
-    "feature_stages": ["s4", "s8", "s16", "s32"],
-    "asymmetric_robust_prob": 0.35,
-    "ema_decay": 0.992,
+    "lambda_lovasz": 0.3,
+    "lambda_boundary": 0.2,
+    "lambda_logit_kd": 4.0,
+    "lambda_feat_kd": 0.5,
+    "lambda_aux": 0.4,
+    "feature_stages": [
+      "s8",
+      "s16",
+      "s32"
+    ],
+    "use_ohem": true,
+    "presence_mask_cwd": true,
+    "logit_standardize": true,
+    "adaptive_error_mask": true,
+    "use_s4_cwd": true,
+    "encoder_lr_scale": 0.5,
+    "decoder_lr_scale": 1.0,
+    "gpu_photometric": true,
+    "ema_decay": 0.995,
     "precision": "bf16",
     "channels_last": true,
-    "qat_epochs": 6,
-    "qat_lr_scale": 0.1
+    "num_workers": 2,
+    "checkpoint_every": 5,
+    "resume": true,
+    "qat_epochs": 12,
+    "qat_lr_scale": 0.05,
+    "qat_backend": "modelopt"
+  },
+  "domain_generalization": {
+    "physical_dg_prob": 0.35,
+    "fda_prob": 0.25,
+    "classmix_prob": 0.5,
+    "copy_paste_prob": 0.35,
+    "use_rcs": true,
+    "rcs_temperature": 0.03,
+    "cooldown_ratio": 0.15,
+    "wise_ft_alphas": [
+      0.2,
+      0.35,
+      0.5,
+      0.65,
+      0.8
+    ],
+    "update_bn_adverse_prob": 0.15
   },
   "ablation_methods": [
     "baseline",
-    "pixel_kl",
-    "cwd",
-    "cwd_feat"
+    "pm_cwd_ls",
+    "full_kd"
   ],
-  "pareto_students": [
-    {"arch": "mobilenetv4_small", "fpn_dim": 96},
-    {"arch": "mobilenetv3_large", "fpn_dim": 128},
-    {"arch": "mobilenetv4_medium", "fpn_dim": 128}
-  ],
-  "selection": {
-    "split": "validation",
-    "primary_metric": "mean_miou_over_seeds",
-    "tie_breakers": ["mean_safety_critical_miou", "lower_mean_ece"],
-    "minimum_miou_gain_over_baseline_pp": 0.5,
-    "minimum_positive_seed_pairs": 2,
-    "locked_eval_never_used_for_selection": true
+  "stop_rules": {
+    "gate_b_ensemble_min_gain_over_segformer_pp": 2.0,
+    "gate_c_mgd_min_gain_over_pm_cwd_ls_pp": 0.3,
+    "gate_d_max_ptq_drop_pp": 1.5,
+    "gate_d_min_cpu_speedup": 1.15,
+    "gate_e_max_1profile_clean_drop_pp": 0.3,
+    "gate_f_modelopt_max_retries": 1
   },
   "deployment_gate": {
     "calibration_split": "train",
-    "calibration_count": 128,
+    "calibration_count": 64,
+    "calibrate_method": "minmax",
+    "mixed_adverse_calib_ratio": 0.25,
+    "exclude_sensitive_nodes": true,
     "selection_split": "validation",
-    "max_miou_drop_pp": 1.0,
-    "max_safety_miou_drop_pp": 1.5,
-    "minimum_cpu_p50_speedup": 1.20,
-    "requires_smaller_file_than_fp32": true
+    "max_miou_drop_pp": 0.5,
+    "max_safety_miou_drop_pp": 0.8,
+    "minimum_cpu_p50_speedup": 1.2,
+    "requires_smaller_file_than_fp32": true,
+    "webgpu_fp16_max_mib": 23.5
   },
   "benchmark": {
     "batch_size": 1,

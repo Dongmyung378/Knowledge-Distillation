@@ -4,19 +4,13 @@
 
 ## 1. Verify Published Models on Any CPU (2 Minutes)
 
-Downloads the `v5.0-models` ONNX files from GitHub Releases, verifies every SHA-256 hash against [`reports/v5/release-models-v5.json`](../reports/v5/release-models-v5.json), benchmarks 4-thread CPU latency, and prints the frozen v5 summary.
+Downloads the published `models` ONNX files from GitHub Releases, verifies every SHA-256 hash against [`reports/release-models.json`](../reports/release-models.json), benchmarks 4-thread CPU latency, and prints the frozen evaluation summary.
 
 ```bash
 git clone https://github.com/Dongmyung378/Knowledge-Distillation.git
 cd Knowledge-Distillation
 pip install -r requirements-l4.txt
-python scripts/verify_release_models.py --release v5
-```
-
-To verify the legacy v3/v4 `384x768` release artifacts:
-
-```bash
-python scripts/verify_release_models.py --release v4
+python scripts/verify_release_models.py
 ```
 
 ## 2. Run CPU Unit and Pipeline Smoke Tests
@@ -45,7 +39,7 @@ The notebook runs all stages sequentially with checkpoint resumption:
 ## 4. Regenerate Figures from Stored Reports
 
 ```bash
-python scripts/generate_v5_figures.py
+python scripts/generate_figures.py
 ```
 
-Rebuilds all 4 Forest Green (`#2B4C27`) PNG charts and bilingual KO/EN `1200x760` summary SVGs directly from `reports/v5/v5-final-summary.json` and `reports/final-summary.json`.
+Rebuilds all 4 Forest Green (`#2B4C27`) PNG charts and bilingual KO/EN `1200x760` summary SVGs directly from [`reports/final-summary.json`](../reports/final-summary.json).

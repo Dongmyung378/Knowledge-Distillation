@@ -483,7 +483,7 @@ def train_student(
     device_spec: str = "auto",
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Train a quantization-friendly Edge CNN student with v5 resumability, DG, and teacher immutability."""
+    """Train a quantization-friendly Edge CNN student with resumable checkpoints, DG, and teacher immutability."""
     if method not in VALID_KD_METHODS:
         raise ValueError(f"Unknown KD method {method!r}. Supported: {VALID_KD_METHODS}")
     cfg: dict[str, Any] = {
@@ -506,8 +506,8 @@ def train_student(
         "presence_mask_cwd": None,
         "logit_standardize": None,
         "adaptive_error_mask": None,
-        "use_mgd": method in {"pm_cwd_mgd", "v5_full"},
-        "use_s4_cwd": method in {"pm_cwd", "pm_cwd_ls", "pm_cwd_mgd", "v5_full"},
+        "use_mgd": method in {"pm_cwd_mgd", "full_kd"},
+        "use_s4_cwd": method in {"pm_cwd", "pm_cwd_ls", "pm_cwd_mgd", "full_kd"},
         "encoder_lr_scale": 0.5,
         "decoder_lr_scale": 1.0,
         "gpu_photometric": True,
@@ -649,7 +649,7 @@ def train_student(
     teacher_weights_sha_before = None
     projector_bank: nn.Module | None = None
     need_online_features = method in {"cwd_feat", "cwd_safety"} or (
-        method in {"pm_cwd_mgd", "v5_full"} and bool(cfg.get("use_mgd", True)) and teacher_path is not None
+        method in {"pm_cwd_mgd", "full_kd"} and bool(cfg.get("use_mgd", True)) and teacher_path is not None
     )
     need_student_rich = (
         need_online_features
@@ -669,7 +669,7 @@ def train_student(
                 param.requires_grad_(False)
             teacher_weights_sha_before = weights_sha256(teacher)
             if need_online_features:
-                if bool(cfg.get("use_mgd", False)) and method in {"pm_cwd_mgd", "v5_full"}:
+                if bool(cfg.get("use_mgd", False)) and method in {"pm_cwd_mgd", "full_kd"}:
                     projector_bank = MGDProjectorBank(
                         student.feature_channels,
                         teacher.feature_channels,
@@ -1293,7 +1293,7 @@ def _run_qat_kd_finetune(
     asymmetric_robust_prob: float = 0.0,
     qat_backend: str = "weight_ste",
 ) -> dict[str, Any]:
-    """QAT + logit-KD fine-tuning supporting Pre-Folded ModelOpt/LSQ (v5) and weight-STE (legacy)."""
+    """QAT + logit-KD fine-tuning supporting pre-folded ModelOpt/LSQ and weight-only STE."""
     student, payload = load_model_checkpoint(ckpt_path, map_location=device)
     student.to(device)
 
@@ -1392,7 +1392,7 @@ def _run_qat_kd_finetune(
             "model_sha256": file_sha256(output_path),
         }
 
-    # Legacy weight-only STE path (preserves exact compatibility with existing v3/v4 checkpoints).
+    # Weight-only STE fallback path.
     optimizer = torch.optim.AdamW(student.parameters(), lr=lr, weight_decay=weight_decay)
     handles = []
     conv_originals: dict[nn.Module, torch.Tensor] = {}

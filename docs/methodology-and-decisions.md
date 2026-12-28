@@ -8,14 +8,14 @@ This page records the concrete engineering issues found during L4 training and e
 
 - **Group-disjoint Cityscapes splits**: The Hugging Face `Chris1/cityscapes` train split (`2,975` frames) is partitioned into 18 contiguous sequence groups (`15` train groups = `2,480` frames, `3` validation groups = `495` frames). The official `500`-frame validation set stays untouched as `locked_eval`.
 - **Label mapping check**: Raw `Chris1/cityscapes` masks store Cityscapes `labelId` (`0..33`), not `trainId` (`0..18`). Mapping via `map_mask_to_train_ids(..., label_format="label_id")` is verified by unit test `test_gate_b_regression_cityscapes_label_id_and_prob_space_teacher_blending`.
-- **Single-pass freeze**: Manifest, plan, and checkpoint SHA-256 hashes are written to `evaluation-freeze-v5.json` before `locked_eval` runs. All model selection (Gate B, Gate C, Gate D, `WiSE-FT` alpha, and temperature `T*`) uses `validation` only.
+- **Single-pass freeze**: Manifest, plan, and checkpoint SHA-256 hashes are written to `reports/evaluation-freeze.json` before `locked_eval` runs. All model selection (Gate B, Gate C, Gate D, `WiSE-FT` alpha, and temperature `T*`) uses `validation` only.
 
 ## 2. Distillation Loss Tuning
 
 - **Probability-space teacher blending**: Spatially Z-scoring individual mask-transformer logits before summing corrupted class calibration. Converting each teacher to probabilities before weighted blending lifted Gate B validation mIoU to **`90.34%`** (`84.83%` safety).
 - **Scale balance for PM-CWD-LS**: With `T = 4.0` and `lambda_logit_kd = 1.0`, standardized channel-wise KD contributed only `~0.07` against `~1.0` OHEM CE. Setting `T = 1.5` and `lambda_logit_kd = 4.0` balanced CE and KD `1:1`.
 - **Stride-4 Lovasz-Softmax**: Computing Lovasz-Softmax at `s4` (`128x256`) instead of full `512x1024` reduced VRAM by `~3.5 GiB` and sped up the loss by `~18x` with identical loss magnitude (`0.9473` vs `0.9474`).
-- **Honest attribution of KD vs full-pipeline gain**: In the 40-epoch Phase C controlled run (`512x1024`), `v5_full` (`70.45%`) did not yet exceed the strongly supervised `baseline` (`70.88%`) on overall mIoU (`-0.43%p`) because extra KD regularization slows early convergence, though it immediately improved safety 6-class mIoU (`62.73% -> 63.61%`, `+0.88%p`) and calibration (`ECE 0.0195 -> 0.0148`). Because we did not run a 65-epoch `DG + WiSE-FT` no-KD control in v5, the final `+2.48%p` (`71.22% -> 73.70%`) is reported strictly as the full v5 pipeline gain (`KD + 65ep + DG + WiSE-FT`), while isolated same-schedule KD gains are referenced from our v3/v4 controlled runs (`+1.36%p` mIoU, `+2.35%p` safety, 3/3 seed wins).
+- **Honest attribution of KD vs full-pipeline gain**: In the 40-epoch Phase C controlled run (`512x1024`), `full_kd` (`70.45%`) did not yet exceed the strongly supervised `baseline` (`70.88%`) on overall mIoU (`-0.43%p`) because extra KD regularization slows early convergence, though it immediately improved safety 6-class mIoU (`62.73% -> 63.61%`, `+0.88%p`) and calibration (`ECE 0.0195 -> 0.0148`, `-24%`). Because a separate 65-epoch `DG + WiSE-FT` no-KD control was not run, the final `+2.48%p` (`71.22% -> 73.70%`) is reported transparently as the combined full-pipeline gain (`KD + 65ep + DG + WiSE-FT`).
 
 ## 3. Why `MobileNetV4-Medium` Beat `HGNetV2-B2`
 

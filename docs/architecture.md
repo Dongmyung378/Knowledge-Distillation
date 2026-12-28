@@ -23,7 +23,7 @@ Online teacher (SegFormer-B5, 84.61M, 87.58% val mIoU, 2-sample micro-batch)
 
 ## 2. Quantization-Clean Student (`MobileNetV4-Medium + SPPM`)
 
-- **Backbone**: `mobilenetv4_conv_medium.e500_r256_in1k` (`timm`), selected after the 4-backbone Gate D comparison against `HGNetV2-B2/B1/B0`.
+- **Backbone**: `mobilenetv4_conv_medium.e250_r384_in12k_ft_in1k` (`timm`), selected after the 4-backbone Gate D comparison against `HGNetV2-B2/B1/B0`.
 - **Decoder (`seg_kd/models.py`)**: Lightweight FPN (`fpn_dim = 128`) with a Simple Pyramid Pooling Module (`SPPM`). `SPPM` uses global `mean` plus fixed-kernel `avg_pool2d` (`2x2`, `4x4`) instead of dynamic `adaptive_avg_pool2d`, guaranteeing clean TorchScript and Dynamo ONNX opset-17 export.
 - **Quantization audit**: Verified automatically before export (`91 Conv`, `0 Squeeze-and-Excitation`, `0 Sigmoid`, `0 LayerNorm`, `0 HardSwish`). Training-only auxiliary heads and MixStyle layers are stripped from the exported inference graph (`0 ms` deployment overhead).
 

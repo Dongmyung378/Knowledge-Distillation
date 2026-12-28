@@ -4,19 +4,13 @@
 
 ## 1. 일반 CPU에서 공개 모델 즉시 검증 (약 2분)
 
-GitHub Release `v5.0-models`의 ONNX 파일을 내려받아 [`reports/v5/release-models-v5.json`](../reports/v5/release-models-v5.json)과 SHA-256 해시를 대조하고 4스레드 CPU 추론 지연과 동결 요약 지표를 출력합니다.
+GitHub Release `models`의 ONNX 파일을 내려받아 [`reports/release-models.json`](../reports/release-models.json)과 SHA-256 해시를 대조하고 4스레드 CPU 추론 지연과 동결 요약 지표를 출력합니다.
 
 ```bash
 git clone https://github.com/Dongmyung378/Knowledge-Distillation.git
 cd Knowledge-Distillation
 pip install -r requirements-l4.txt
-python scripts/verify_release_models.py --release v5
-```
-
-이전 v3/v4 `384x768` 릴리즈 모델을 검증하려면 아래 명령을 사용합니다.
-
-```bash
-python scripts/verify_release_models.py --release v4
+python scripts/verify_release_models.py
 ```
 
 ## 2. CPU 단위 및 파이프라인 스모크 테스트
@@ -45,7 +39,7 @@ RUN_MODE = "train_full"
 ## 4. 저장된 JSON 리포트에서 그래프 재생성
 
 ```bash
-python scripts/generate_v5_figures.py
+python scripts/generate_figures.py
 ```
 
-`reports/v5/v5-final-summary.json`과 `reports/final-summary.json`에서 Forest Green(`#2B4C27`) 4종 PNG 그래프와 한영 `1200x760` 요약 SVG를 재생성합니다.
+[`reports/final-summary.json`](../reports/final-summary.json)에서 Forest Green(`#2B4C27`) 4종 PNG 그래프와 한영 `1200x760` 요약 SVG를 재생성합니다.

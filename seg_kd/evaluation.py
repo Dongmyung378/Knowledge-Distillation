@@ -626,7 +626,7 @@ ROBUSTNESS_MODES: tuple[str, ...] = (
 
 
 def corrupt_pil_deterministic(pil_img, mode: str, rng: np.random.Generator):
-    """Apply exact deterministic v3-max/v4-final stress-test corruption to a PIL RGB image."""
+    """Apply deterministic 4-corruption stress-test transform to a PIL RGB image."""
     from PIL import Image, ImageEnhance, ImageFilter
 
     if mode == "clean":
@@ -659,7 +659,7 @@ def evaluate_robustness_stress_test(
     device_spec: str = "cpu",
     threads: int = 4,
 ) -> dict[str, dict[str, float]]:
-    """Run the deterministic 4-corruption stress test (exact v4-final protocol) on `.onnx` or `.pt`."""
+    """Run the deterministic 4-corruption stress test on an `.onnx` or `.pt` model."""
     from PIL import Image
     from torchvision.transforms import functional as TF
 
@@ -1025,7 +1025,7 @@ def evaluate_ood_hf_suite(
     return report
 
 
-def generate_v5_portfolio_charts(
+def generate_portfolio_charts(
     summary_data: Mapping[str, Any],
     output_dir: str | Path,
 ) -> list[str]:
@@ -1103,7 +1103,7 @@ def generate_v5_portfolio_charts(
         ax.set_ylabel("Cityscapes Validation mIoU (%)")
         ax.set_title("Edge CNN Architecture Pareto Frontier (FP32 vs Mixed INT8)")
         ax.legend(frameon=True, facecolor=pal["surface"], edgecolor=pal["border"])
-        p1 = out / "kd_v5_pareto_frontier.png"
+        p1 = out / "kd_pareto_frontier.png"
         fig.tight_layout()
         fig.savefig(p1)
         plt.close(fig)
@@ -1142,7 +1142,7 @@ def generate_v5_portfolio_charts(
         else:
             axes[1].axis("off")
 
-        p2 = out / "kd_v5_ablation_and_robustness.png"
+        p2 = out / "kd_ablation_and_robustness.png"
         fig.tight_layout()
         fig.savefig(p2)
         plt.close(fig)
@@ -1180,7 +1180,7 @@ def generate_v5_portfolio_charts(
         else:
             axes[1].axis("off")
 
-        p3 = out / "kd_v5_ood_and_calibration.png"
+        p3 = out / "kd_ood_and_calibration.png"
         fig.tight_layout()
         fig.savefig(p3)
         plt.close(fig)

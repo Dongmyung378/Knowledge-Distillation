@@ -9,7 +9,7 @@ Supported distillation objectives:
 - ``pm_cwd``: Presence-Masked Channel-wise KD (zeroes absent rare-class noise).
 - ``pm_cwd_ls``: Presence-Masked + Logit-Standardized CWD (CVPR 2024 scale-invariant).
 - ``pm_cwd_mgd``: Logit-Standardized PM-CWD + Masked Generative Distillation (s8/s16/s32).
-- ``v5_full``: OHEM-CE + Dice + Lovasz-Softmax + Boundary BCE/Dice + Logit-Std PM-CWD (+ optional MGD).
+- ``full_kd``: OHEM-CE + Dice + Lovasz-Softmax + Boundary BCE/Dice + Logit-Std PM-CWD (+ optional MGD).
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ VALID_KD_METHODS: tuple[str, ...] = (
     "pm_cwd",
     "pm_cwd_ls",
     "pm_cwd_mgd",
-    "v5_full",
+    "full_kd",
 )
 
 
@@ -534,7 +534,7 @@ def mgd_reconstruction_loss(
 
 
 class SegmentationDistillationLoss(nn.Module):
-    """Unified, strictly FP32 loss module supporting v3/v4 and v5 ablation methods."""
+    """Unified, strictly FP32 loss module supporting baseline and distillation ablations."""
 
     def __init__(
         self,
@@ -565,30 +565,30 @@ class SegmentationDistillationLoss(nn.Module):
         self.method = method
         self.temperature = float(temperature)
         self.lambda_dice = float(lambda_dice)
-        self.lambda_lovasz = float(lambda_lovasz if lambda_lovasz > 0 else (0.30 if method == "v5_full" else 0.0))
-        self.lambda_boundary = float(lambda_boundary if lambda_boundary > 0 else (0.20 if method == "v5_full" else 0.0))
+        self.lambda_lovasz = float(lambda_lovasz if lambda_lovasz > 0 else (0.30 if method == "full_kd" else 0.0))
+        self.lambda_boundary = float(lambda_boundary if lambda_boundary > 0 else (0.20 if method == "full_kd" else 0.0))
         self.lambda_logit_kd = float(lambda_logit_kd)
         self.lambda_feat_kd = float(lambda_feat_kd)
         self.lambda_aux = float(lambda_aux)
         self.feature_stages = tuple(feature_stages)
         self.safety_boost = float(safety_boost)
-        self.use_ohem = bool(use_ohem or method == "v5_full")
+        self.use_ohem = bool(use_ohem or method == "full_kd")
         self.ohem_thresh = float(ohem_thresh)
         self.ohem_min_kept_ratio = float(ohem_min_kept_ratio)
         self.presence_mask_cwd = (
             bool(presence_mask_cwd)
             if presence_mask_cwd is not None
-            else (method in {"pm_cwd", "pm_cwd_ls", "pm_cwd_mgd", "v5_full"})
+            else (method in {"pm_cwd", "pm_cwd_ls", "pm_cwd_mgd", "full_kd"})
         )
         self.logit_standardize = (
             bool(logit_standardize)
             if logit_standardize is not None
-            else (method in {"pm_cwd_ls", "pm_cwd_mgd", "v5_full"})
+            else (method in {"pm_cwd_ls", "pm_cwd_mgd", "full_kd"})
         )
         self.adaptive_error_mask = (
             bool(adaptive_error_mask)
             if adaptive_error_mask is not None
-            else (method == "v5_full")
+            else (method == "full_kd")
         )
         self.ignore_index = int(ignore_index)
 
@@ -714,7 +714,7 @@ class SegmentationDistillationLoss(nn.Module):
                 )
                 stage_losses.append(0.5 * cwd_f + 0.5 * cos_f)
             feat_kd = torch.stack(stage_losses).mean()
-        elif self.method in {"pm_cwd_mgd", "v5_full"} and projected_student_features is not None and teacher_features is not None:
+        elif self.method in {"pm_cwd_mgd", "full_kd"} and projected_student_features is not None and teacher_features is not None:
             stage_losses = []
             for stage in self.feature_stages:
                 if stage in projected_student_features and stage in teacher_features:
